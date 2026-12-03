@@ -1661,12 +1661,7 @@ async function boot() {
     whisperModel = await loadAndCompile(wBytes, { accelerator: 'webgpu', gpuOptions: { precision: 'fp32' } });
     mouthModel = await loadAndCompile(mBytes, { accelerator: 'webgpu', gpuOptions: { precision: 'fp16' } });
 
-    const prof = getAvatarProfile(activeAvatarId);
-    document.title = `${av.name} — Avatar v2 (LiteRT WebGPU + Gemini Nano)`;
-    const bootTitleEl = document.querySelector('.boot-title');
-    if (bootTitleEl) bootTitleEl.textContent = `${av.name} · Avatar v2`;
-    if (promptLabel) promptLabel.textContent = `${av.name} Prompt`;
-    if (promptInput) promptInput.value = prof.prompt;
+    const prof = initProf;
 
     const voices = paradeeInfo.voices || ['af_heart', 'bf_isabella', 'am_puck', 'bm_fable'];
     const labels = {

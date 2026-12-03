@@ -84,6 +84,32 @@
       linear-gradient(to top, rgba(6, 7, 11, 0.78) 0%, rgba(6, 7, 11, 0.34) 24%, rgba(6, 7, 11, 0) 44%);
   }
 
+  /* Optional frosted-glass lower-third chat panel (enabled on Reya for clean SFW framing & legible chat) */
+  .chat-backdrop {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 46%;
+    z-index: 5;
+    pointer-events: none;
+    background: linear-gradient(
+      to top,
+      rgba(8, 10, 18, 0.90) 0%,
+      rgba(10, 12, 22, 0.76) 52%,
+      rgba(10, 12, 22, 0.36) 78%,
+      rgba(10, 12, 22, 0.0) 100%
+    );
+    backdrop-filter: blur(28px) saturate(1.1);
+    -webkit-backdrop-filter: blur(28px) saturate(1.1);
+    mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.55) 18%, black 36%, black 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.55) 18%, black 36%, black 100%);
+  }
+  .stage-shell.frosted-lower .chat-backdrop {
+    display: block;
+  }
+
   /* Top Unobtrusive Status Pill */
   .top-bar {
     position: absolute;
@@ -177,23 +203,23 @@
     cursor: pointer;
   }
 
-  /* Lower-Third Translucent Chat Overlay (Strictly Below Her Face!) */
+  /* Lower-Third Translucent Chat Overlay (Strictly Below Her Heart Pendant!) */
   .chat-overlay {
     position: absolute;
     left: 14px;
     right: 14px;
-    bottom: 76px;
-    max-height: 29%;
+    bottom: 74px;
+    max-height: 24%;
     z-index: 8;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-    gap: 7px;
+    gap: 6px;
     overflow-y: auto;
-    padding: 24px 2px 4px 2px;
+    padding: 12px 2px 4px 2px;
     scrollbar-width: none;
-    mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 100%);
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
   }
   .chat-overlay::-webkit-scrollbar { display: none; }
 
@@ -318,9 +344,10 @@
 </head>
 <body>
 
-<div class="stage-shell">
+<div id="stageShell" class="stage-shell">
   <canvas id="stage" width="720" height="1280"></canvas>
   <div class="vignette"></div>
+  <div class="chat-backdrop"></div>
 
   <!-- Hidden hardware-decoded 9:16 Wan 2.2 loops -->
   <video id="vid0" class="hidden-vid" muted loop playsinline preload="auto"></video>
@@ -586,7 +613,7 @@ function addBubble(role, text) {
   el.className = `bubble ${role}`;
   el.textContent = text;
   chatOverlay.appendChild(el);
-  while (chatOverlay.children.length > 8) chatOverlay.removeChild(chatOverlay.firstChild);
+  while (chatOverlay.children.length > 3) chatOverlay.removeChild(chatOverlay.firstChild);
   chatOverlay.scrollTop = chatOverlay.scrollHeight;
   return el;
 }
@@ -1599,6 +1626,8 @@ async function boot() {
     if (!await isWebGPUSupported()) throw new Error('WebGPU not supported in this browser.');
 
     const av = AVATARS[activeAvatarId] || AVATARS.christine;
+    const stageShellEl = $('stageShell');
+    if (stageShellEl) stageShellEl.classList.toggle('frosted-lower', activeAvatarId === 'reya');
     const initProf = getAvatarProfile(activeAvatarId);
     document.title = `${av.name} — Avatar v2 (LiteRT WebGPU + Gemini Nano)`;
     const bootTitleEl = document.querySelector('.boot-title');
@@ -1742,9 +1771,6 @@ async function boot() {
     actionBtn.disabled = false;
     bootVeil.classList.add('hidden');
     setStatus(nanoOk ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
-    addBubble('sys', nanoOk
-      ? '100% in-browser: Gemini Nano + Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB)'
-      : '100% in-browser: Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB) — type anything to speak!');
     requestAnimationFrame(renderTick);
   } catch (e) {
     bootSub.textContent = `Boot failed: ${e.message}`;

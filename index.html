@@ -1,0 +1,1517 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Christine â€” Avatar v2 (LiteRT WebGPU + Gemini Nano)</title>
+<script type="importmap">
+{
+  "imports": {
+    "@litertjs/core": "./vendor/litert/index.js",
+    "@litertjs/wasm-utils": "./vendor/litert/wasm-utils.js",
+    "onnxruntime-web": "./vendor/ort/ort.wasm.min.mjs",
+    "phonemizer": "./vendor/phonemizer/phonemizer.js"
+  }
+}
+</script>
+<style>
+  :root {
+    --bg: #06070b;
+    --glass: rgba(14, 16, 24, 0.46);
+    --glass-strong: rgba(16, 18, 28, 0.68);
+    --border: rgba(255, 255, 255, 0.13);
+    --accent: #c83349;
+    --accent-glow: rgba(200, 51, 73, 0.55);
+    --text: #f3f5f8;
+    --muted: rgba(230, 235, 245, 0.72);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: radial-gradient(circle at 50% 25%, #121521 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 9:16 Full-Bleed Portrait Stage â€” THE AVATAR IS THE UI */
+  .stage-shell {
+    position: relative;
+    height: min(96vh, 100dvh, calc(100vw * 16 / 9));
+    aspect-ratio: 9 / 16;
+    max-width: 100vw;
+    border-radius: 26px;
+    overflow: hidden;
+    background: #0b0d14;
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+  @media (max-width: 560px) {
+    .stage-shell {
+      height: 100dvh;
+      width: 100vw;
+      border-radius: 0;
+      box-shadow: none;
+    }
+  }
+
+  canvas#stage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    background: #0b0d14;
+  }
+
+  /* Subtle dark bottom vignette so translucent lower-third chat & input stay crisp */
+  .vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(to bottom, rgba(6, 7, 11, 0.42) 0%, rgba(6, 7, 11, 0) 14%),
+      linear-gradient(to top, rgba(6, 7, 11, 0.78) 0%, rgba(6, 7, 11, 0.34) 24%, rgba(6, 7, 11, 0) 44%);
+  }
+
+  /* Top Unobtrusive Status Pill */
+  .top-bar {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    z-index: 10;
+    pointer-events: none;
+  }
+  .pill {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #f59e0b;
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+  }
+  .dot.ready { background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.8); }
+  .dot.speak { background: #f43f5e; box-shadow: 0 0 10px rgba(244, 63, 94, 0.9); }
+
+  .voice-btn {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--glass);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 6px 11px;
+    font-size: 11px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    pointer-events: auto;
+    transition: background 0.15s;
+  }
+  .voice-btn:hover { background: var(--glass-strong); }
+
+  .voice-popover {
+    position: absolute;
+    top: 48px;
+    right: 14px;
+    z-index: 30;
+    width: 240px;
+    padding: 10px;
+    border-radius: 14px;
+    background: rgba(14, 16, 26, 0.88);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .voice-popover.open { display: flex; }
+  .voice-popover select {
+    width: 100%;
+    padding: 7px 8px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: rgba(255,255,255,0.07);
+    color: var(--text);
+    font-size: 12px;
+    outline: none;
+  }
+  .voice-popover select option { background: #121521; color: #f3f5f8; }
+  .voice-popover .row { display: flex; gap: 6px; justify-content: space-between; align-items: center; }
+  .voice-popover button {
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(255,255,255,0.09);
+    color: var(--text);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  /* Lower-Third Translucent Chat Overlay (Strictly Below Her Face!) */
+  .chat-overlay {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 76px;
+    max-height: 29%;
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 7px;
+    overflow-y: auto;
+    padding: 24px 2px 4px 2px;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 100%);
+  }
+  .chat-overlay::-webkit-scrollbar { display: none; }
+
+  .bubble {
+    max-width: 86%;
+    padding: 8px 13px;
+    border-radius: 16px;
+    font-size: 13px;
+    line-height: 1.38;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    animation: fadeUp 0.22s ease-out;
+    word-wrap: break-word;
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .bubble.ai {
+    align-self: flex-start;
+    background: rgba(16, 18, 28, 0.48);
+    border: 1px solid rgba(220, 75, 98, 0.34);
+    border-bottom-left-radius: 5px;
+    color: #f7f8fb;
+  }
+  .bubble.user {
+    align-self: flex-end;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-bottom-right-radius: 5px;
+    color: #ffffff;
+  }
+  .bubble.sys {
+    align-self: center;
+    background: rgba(14, 16, 24, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    font-size: 11px;
+    color: var(--muted);
+    padding: 5px 11px;
+    border-radius: 999px;
+  }
+
+  /* Bottom Floating Translucent Input Capsule + Dual Mic/Send Button */
+  .input-bar {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 16px;
+    border-radius: 999px;
+    background: var(--glass-strong);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+  .input-bar input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-size: 14px;
+    min-width: 0;
+  }
+  .input-bar input::placeholder { color: rgba(225, 230, 242, 0.55); }
+
+  .action-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #d83a52, #9b1d33);
+    color: #fff;
+    box-shadow: 0 4px 14px var(--accent-glow);
+    transition: transform 0.12s, box-shadow 0.2s, background 0.2s;
+    flex-shrink: 0;
+  }
+  .action-btn:hover { transform: scale(1.05); }
+  .action-btn:active { transform: scale(0.96); }
+  .action-btn.listening {
+    background: linear-gradient(135deg, #ff3b5c, #c81d3a);
+    animation: pulseRing 1.1s infinite;
+  }
+  .action-btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+  @keyframes pulseRing {
+    0% { box-shadow: 0 0 0 0 rgba(255, 59, 92, 0.75); }
+    70% { box-shadow: 0 0 0 14px rgba(255, 59, 92, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 59, 92, 0); }
+  }
+
+  /* Minimal Boot Overlay */
+  .boot-veil {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: rgba(8, 10, 16, 0.72);
+    backdrop-filter: blur(10px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    text-align: center;
+    padding: 24px;
+    transition: opacity 0.35s ease;
+  }
+  .boot-veil.hidden { opacity: 0; pointer-events: none; }
+  .boot-title { font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+  .boot-sub { font-size: 12px; color: var(--muted); max-width: 260px; line-height: 1.45; }
+
+  video.hidden-vid { display: none; }
+</style>
+</head>
+<body>
+
+<div class="stage-shell">
+  <canvas id="stage" width="720" height="1280"></canvas>
+  <div class="vignette"></div>
+
+  <!-- Hidden hardware-decoded 9:16 Wan 2.2 loops -->
+  <video id="vid0" class="hidden-vid" muted loop playsinline preload="auto"></video>
+  <video id="vid1" class="hidden-vid" muted loop playsinline preload="auto"></video>
+  <video id="vid2" class="hidden-vid" muted loop playsinline preload="auto"></video>
+
+  <!-- Minimal Top Status Pill -->
+  <div class="top-bar">
+    <div class="pill">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusText">Loading 29.7 MBâ€¦</span>
+    </div>
+    <button id="voiceToggleBtn" class="voice-btn" title="Voice & Telemetry">ðŸ”Š <span id="fpsChip">25 fps</span></button>
+  </div>
+
+  <!-- Optional Tiny Voice / Telemetry Popover -->
+  <div id="voicePopover" class="voice-popover">
+    <div class="row">
+      <strong style="font-size:12px;">Paradee-8M Voice (In-Browser)</strong>
+      <span id="metaLatency" style="font-size:10.5px; color:var(--muted);">â€”</span>
+    </div>
+    <select id="voiceSelect"><option>Loading Paradee-8Mâ€¦</option></select>
+    <div class="row">
+      <button id="btnTestSpeak">Test Voice</button>
+      <button id="btnClearChat">Clear Chat</button>
+    </div>
+  </div>
+
+  <!-- Lower-Third Translucent Chat Overlay -->
+  <div id="chatOverlay" class="chat-overlay"></div>
+
+  <!-- Bottom Floating Text + Dual Mic/Send Bar -->
+  <div class="input-bar">
+    <input id="msgInput" type="text" placeholder="Message Christineâ€¦" autocomplete="off" />
+    <button id="actionBtn" class="action-btn" title="Tap to speak or send" disabled>
+      <!-- Mic icon by default; swaps to Send arrow while typing -->
+      <svg id="iconMic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>
+      </svg>
+      <svg id="iconSend" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+        <path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>
+      </svg>
+    </button>
+  </div>
+
+  <div id="bootVeil" class="boot-veil">
+    <div class="boot-title">Christine Â· Avatar v2</div>
+    <div id="bootSub" class="boot-sub">Compiling LiteRT WebGPU (8.9 MB Mouth + 15.7 MB Whisper) &amp; Paradee-8M CPU TTS (8.5 MB)â€¦</div>
+  </div>
+</div>
+
+<script type="module">
+import { loadLiteRt, loadAndCompile, Tensor, isWebGPUSupported, unloadLiteRt } from '@litertjs/core';
+import { initParadeeTts, synthesizeParadee, releaseParadeeTts } from './paradee_tts.js';
+
+const $ = (id) => document.getElementById(id);
+const stage = $('stage');
+const stageCtx = stage.getContext('2d', { willReadFrequently: false });
+const statusDot = $('statusDot');
+const statusText = $('statusText');
+const fpsChip = $('fpsChip');
+const chatOverlay = $('chatOverlay');
+const msgInput = $('msgInput');
+const actionBtn = $('actionBtn');
+const iconMic = $('iconMic');
+const iconSend = $('iconSend');
+const bootVeil = $('bootVeil');
+const bootSub = $('bootSub');
+const voiceToggleBtn = $('voiceToggleBtn');
+const voicePopover = $('voicePopover');
+const voiceSelect = $('voiceSelect');
+const metaLatency = $('metaLatency');
+
+// Offscreen 256x256 canonical canvases (zero GC allocation per frame!)
+const cropCanvas = document.createElement('canvas');
+cropCanvas.width = 256; cropCanvas.height = 256;
+const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+const compCanvas = document.createElement('canvas');
+compCanvas.width = 256; compCanvas.height = 256;
+const compCtx = compCanvas.getContext('2d');
+const compImgData = compCtx.createImageData(256, 256);
+
+const jawTmp = document.createElement('canvas');
+jawTmp.width = 720; jawTmp.height = 220;
+const jawCtx = jawTmp.getContext('2d');
+
+// State
+let meta = null;
+let whisperModel = null;
+let mouthModel = null;
+let melFilters = null;     // Float32Array [80 * 201]
+let oralUpper = null;      // Float32Array [80 * 80 * 3] RGB 0..255
+let oralLower = null;      // Float32Array [80 * 80 * 3] RGB 0..255
+let oralLowerA = null;     // Float32Array [80 * 80] 0..1
+let oralUpperOccl = null;  // Float32Array [80 * 80] 0..1
+let pasteOval = null;      // Float32Array [256 * 256] 0..1
+
+const videos = [$('vid0'), $('vid1'), $('vid2')];
+let activeClipIdx = 0;
+let nanoApi = null;
+let nanoSession = null;
+let audioCtx = null;
+let activeSource = null;
+let isSpeaking = false;
+let isBusy = false;
+let recognition = null;
+let isListening = false;
+let speakState = null;
+
+// Precomputed 400-point Hann window & Real-DFT cos/sin tables for bit-exact Whisper log-mel STFT!
+const N_FFT = 400;
+const HOP = 160;
+const N_FREQ = 201;
+const hannWin = new Float32Array(N_FFT);
+const dftCos = new Float32Array(N_FREQ * N_FFT);
+const dftSin = new Float32Array(N_FREQ * N_FFT);
+for (let n = 0; n < N_FFT; n++) {
+  hannWin[n] = 0.5 * (1.0 - Math.cos((2.0 * Math.PI * n) / N_FFT));
+}
+for (let k = 0; k < N_FREQ; k++) {
+  const base = k * N_FFT;
+  const w = (-2.0 * Math.PI * k) / N_FFT;
+  for (let n = 0; n < N_FFT; n++) {
+    dftCos[base + n] = Math.cos(w * n);
+    dftSin[base + n] = Math.sin(w * n);
+  }
+}
+
+// Reusable 256x256 working typed arrays (zero per-frame allocations!)
+const N256 = 256 * 256;
+const srcRgbF32 = new Float32Array(N256 * 3);
+const lipZoneArr = new Float32Array(N256);
+const lipMaskBuf = new Float32Array(N256);
+const lipTmpA = new Float32Array(N256);
+const lipTmpB = new Float32Array(N256);
+const srcLipCore = new Float32Array(N256);
+const srcMouthCore = new Float32Array(N256);
+const unionMouth = new Float32Array(N256);
+const tightPaste = new Float32Array(N256);
+const hpSrcR = new Float32Array(N256), hpSrcG = new Float32Array(N256), hpSrcB = new Float32Array(N256);
+const outR = new Float32Array(N256), outG = new Float32Array(N256), outB = new Float32Array(N256);
+const blurTmpR = new Float32Array(N256), blurTmpG = new Float32Array(N256), blurTmpB = new Float32Array(N256);
+const prevMskBuf = new Float32Array(N256);
+const curMskBuf = new Float32Array(N256);
+
+for (let y = 0; y < 256; y++) {
+  const dy = (y - 130.0) / 42.0;
+  for (let x = 0; x < 256; x++) {
+    const dx = (x - 128.0) / 54.0;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    lipZoneArr[y * 256 + x] = Math.max(0, Math.min(1, (1.05 - d) / 0.22));
+  }
+}
+
+function addBubble(role, text) {
+  const el = document.createElement('div');
+  el.className = `bubble ${role}`;
+  el.textContent = text;
+  chatOverlay.appendChild(el);
+  while (chatOverlay.children.length > 8) chatOverlay.removeChild(chatOverlay.firstChild);
+  chatOverlay.scrollTop = chatOverlay.scrollHeight;
+  return el;
+}
+
+function setStatus(text, mode = 'loading') {
+  statusText.textContent = text;
+  statusDot.className = 'dot' + (mode === 'ready' ? ' ready' : mode === 'speak' ? ' speak' : '');
+}
+
+function updateActionIcon() {
+  const hasText = msgInput.value.trim().length > 0;
+  iconMic.style.display = hasText ? 'none' : 'block';
+  iconSend.style.display = hasText ? 'block' : 'none';
+}
+msgInput.addEventListener('input', updateActionIcon);
+
+voiceToggleBtn.onclick = () => voicePopover.classList.toggle('open');
+$('btnClearChat').onclick = () => { chatOverlay.innerHTML = ''; voicePopover.classList.remove('open'); };
+$('btnTestSpeak').onclick = () => {
+  voicePopover.classList.remove('open');
+  if (!isBusy) speakReply("Hey! I'm Christine, running live at twenty-nine megabytes right in your browser.");
+};
+
+async function fetchF32(url) {
+  const buf = await (await fetch(url)).arrayBuffer();
+  return new Float32Array(buf);
+}
+
+// =========================================================================
+// Exact Whisper 30s Log-Mel Spectrogram ([1, 80, 3000], ~15ms for 4s reply!)
+// =========================================================================
+function computeWhisperLogMel(pcm16k) {
+  const targetLen = 480000;
+  const activeLen = Math.min(pcm16k.length, targetLen);
+  const nActiveFrames = Math.min(3000, Math.ceil((activeLen + 200) / HOP) + 2);
+  const melSpec = new Float32Array(80 * 3000);
+  const magSq = new Float32Array(N_FREQ);
+  const winBuf = new Float32Array(N_FFT);
+
+  // Sample with reflect padding (pad=200) matching scipy_stft
+  const getSample = (idx) => {
+    const p = idx - 200;
+    if (p < 0) return -p < activeLen ? pcm16k[-p] : 0.0;
+    if (p >= activeLen) return 0.0;
+    return pcm16k[p];
+  };
+
+  // Note: scipy_stft(..., nperseg=400) divides by sum(hannWin)=200; optionB multiplies abs by 200.0 -> raw unnormalized DFT!
+  let maxLog = -1e9;
+  for (let t = 0; t < nActiveFrames; t++) {
+    const baseSample = t * HOP;
+    for (let n = 0; n < N_FFT; n++) {
+      winBuf[n] = getSample(baseSample + n) * hannWin[n];
+    }
+    for (let k = 0; k < N_FREQ; k++) {
+      const kOff = k * N_FFT;
+      let re = 0.0, im = 0.0;
+      for (let n = 0; n < N_FFT; n++) {
+        const s = winBuf[n];
+        re += s * dftCos[kOff + n];
+        im += s * dftSin[kOff + n];
+      }
+      magSq[k] = re * re + im * im;
+    }
+    for (let m = 0; m < 80; m++) {
+      const mOff = m * N_FREQ;
+      let acc = 0.0;
+      for (let k = 0; k < N_FREQ; k++) acc += melFilters[mOff + k] * magSq[k];
+      const lg = Math.log10(acc > 1e-10 ? acc : 1e-10);
+      melSpec[m * 3000 + t] = lg;
+      if (lg > maxLog) maxLog = lg;
+    }
+  }
+  // Exact silent floor for remaining zero-padded frames
+  const floorVal = Math.max(-10.0, maxLog - 8.0);
+  const normFloor = (floorVal + 4.0) / 4.0;
+  for (let m = 0; m < 80; m++) {
+    const row = m * 3000;
+    for (let t = 0; t < nActiveFrames; t++) {
+      const v = melSpec[row + t];
+      melSpec[row + t] = ((v < floorVal ? floorVal : v) + 4.0) / 4.0;
+    }
+    for (let t = nActiveFrames; t < 3000; t++) melSpec[row + t] = normFloor;
+  }
+  return melSpec;
+}
+
+// Extract smoothed 25 FPS [10, 5, 384] Whisper windows (exact 0.22/0.56/0.22 anti-quiver!)
+async function extractWhisperChunks(pcm16k) {
+  const t0 = performance.now();
+  const mel = computeWhisperLogMel(pcm16k);
+  const melCpu = new Tensor(mel, [1, 80, 3000]);
+  const melGpu = await melCpu.moveTo('webgpu');
+  melCpu.delete();
+  const outs = await whisperModel.run({ mel_in: melGpu });
+  melGpu.delete();
+  const hHost = outs.hidden_states.accelerator === 'webgpu'
+    ? await outs.hidden_states.moveTo('wasm')
+    : outs.hidden_states;
+  const hidden = new Float32Array(hHost.toTypedArray()); // [1500 * 5 * 384]
+  if (hHost !== outs.hidden_states) hHost.delete();
+  outs.hidden_states.delete();
+
+  const dur = pcm16k.length / 16000.0;
+  const numFrames = Math.max(1, Math.round(dur * 25.0));
+  const actualLen = Math.min(1500, Math.max(1, Math.floor(dur * 50.0)));
+  const strideT = 5 * 384; // 1920 floats per 50Hz Whisper token
+  const winFloats = 10 * strideT; // 19200 floats per 25Hz video frame
+
+  // Build padded token accessor (leftPad=4, rightPad zeros)
+  const leftPad = 4;
+  const rawChunks = new Array(numFrames);
+  for (let fi = 0; fi < numFrames; fi++) {
+    const arr = new Float32Array(winFloats);
+    const startIdx = Math.floor(fi * 2.0);
+    for (let k = 0; k < 10; k++) {
+      const tok = startIdx + k - leftPad;
+      if (tok >= 0 && tok < actualLen) {
+        arr.set(hidden.subarray(tok * strideT, (tok + 1) * strideT), k * strideT);
+      }
+    }
+    rawChunks[fi] = arr;
+  }
+
+  // Zero-phase 3-tap anti-quiver smoothing (0.22, 0.56, 0.22)
+  const smChunks = new Array(numFrames);
+  for (let fi = 0; fi < numFrames; fi++) {
+    if (numFrames <= 2) { smChunks[fi] = rawChunks[fi]; continue; }
+    const out = new Float32Array(winFloats);
+    if (fi === 0) {
+      const a = rawChunks[0], b = rawChunks[1];
+      for (let i = 0; i < winFloats; i++) out[i] = 0.78 * a[i] + 0.22 * b[i];
+    } else if (fi === numFrames - 1) {
+      const a = rawChunks[fi - 1], b = rawChunks[fi];
+      for (let i = 0; i < winFloats; i++) out[i] = 0.22 * a[i] + 0.78 * b[i];
+    } else {
+      const a = rawChunks[fi - 1], b = rawChunks[fi], c = rawChunks[fi + 1];
+      for (let i = 0; i < winFloats; i++) out[i] = 0.22 * a[i] + 0.56 * b[i] + 0.22 * c[i];
+    }
+    smChunks[fi] = out;
+  }
+  return { chunks: smChunks, numFrames, ms: performance.now() - t0 };
+}
+
+// =========================================================================
+// Fast ROI-Scoped Morphological & Separable Blur Helpers (y=76..196, x=60..196 -> 5x faster, <1 ms!)
+// =========================================================================
+const ROI_X0 = 60, ROI_X1 = 196, ROI_Y0 = 76, ROI_Y1 = 196;
+
+function boxBlur1DX(src, dst, rad) {
+  const inv = 1.0 / (2 * rad + 1);
+  for (let y = ROI_Y0; y < ROI_Y1; y++) {
+    const row = y * 256;
+    let sum = src[row + ROI_X0] * (rad + 1);
+    for (let x = 1; x <= rad; x++) sum += src[row + ROI_X0 + x];
+    for (let x = ROI_X0; x < ROI_X1; x++) {
+      dst[row + x] = sum * inv;
+      const addX = x + rad + 1 < ROI_X1 ? x + rad + 1 : ROI_X1 - 1;
+      const subX = x - rad >= ROI_X0 ? x - rad : ROI_X0;
+      sum += src[row + addX] - src[row + subX];
+    }
+  }
+}
+
+function boxBlur2D(src, tmp, dst, rad) {
+  boxBlur1DX(src, tmp, rad);
+  const inv = 1.0 / (2 * rad + 1);
+  for (let x = ROI_X0; x < ROI_X1; x++) {
+    let sum = tmp[ROI_Y0 * 256 + x] * (rad + 1);
+    for (let y = 1; y <= rad; y++) sum += tmp[(ROI_Y0 + y) * 256 + x];
+    for (let y = ROI_Y0; y < ROI_Y1; y++) {
+      dst[y * 256 + x] = sum * inv;
+      const addY = y + rad + 1 < ROI_Y1 ? y + rad + 1 : ROI_Y1 - 1;
+      const subY = y - rad >= ROI_Y0 ? y - rad : ROI_Y0;
+      sum += tmp[addY * 256 + x] - tmp[subY * 256 + x];
+    }
+  }
+}
+
+function dilate2D(src, tmp, dst, rad) {
+  for (let y = ROI_Y0; y < ROI_Y1; y++) {
+    const row = y * 256;
+    for (let x = ROI_X0; x < ROI_X1; x++) {
+      let mx = 0;
+      const x0 = x - rad > ROI_X0 ? x - rad : ROI_X0;
+      const x1 = x + rad < ROI_X1 - 1 ? x + rad : ROI_X1 - 1;
+      for (let k = x0; k <= x1; k++) { const v = src[row + k]; if (v > mx) mx = v; }
+      tmp[row + x] = mx;
+    }
+  }
+  for (let y = ROI_Y0; y < ROI_Y1; y++) {
+    const y0 = y - rad > ROI_Y0 ? y - rad : ROI_Y0;
+    const y1 = y + rad < ROI_Y1 - 1 ? y + rad : ROI_Y1 - 1;
+    const row = y * 256;
+    for (let x = ROI_X0; x < ROI_X1; x++) {
+      let mx = 0;
+      for (let k = y0; k <= y1; k++) { const v = tmp[k * 256 + x]; if (v > mx) mx = v; }
+      dst[row + x] = mx;
+    }
+  }
+}
+
+function erode2D(src, tmp, dst, rad) {
+  for (let y = ROI_Y0; y < ROI_Y1; y++) {
+    const row = y * 256;
+    for (let x = ROI_X0; x < ROI_X1; x++) {
+      let mn = 1;
+      const x0 = x - rad > ROI_X0 ? x - rad : ROI_X0;
+      const x1 = x + rad < ROI_X1 - 1 ? x + rad : ROI_X1 - 1;
+      for (let k = x0; k <= x1; k++) { const v = src[row + k]; if (v < mn) mn = v; }
+      tmp[row + x] = mn;
+    }
+  }
+  for (let y = ROI_Y0; y < ROI_Y1; y++) {
+    const y0 = y - rad > ROI_Y0 ? y - rad : ROI_Y0;
+    const y1 = y + rad < ROI_Y1 - 1 ? y + rad : ROI_Y1 - 1;
+    const row = y * 256;
+    for (let x = ROI_X0; x < ROI_X1; x++) {
+      let mn = 1;
+      for (let k = y0; k <= y1; k++) { const v = tmp[k * 256 + x]; if (v < mn) mn = v; }
+      dst[row + x] = mn;
+    }
+  }
+}
+
+// =========================================================================
+// Frozen Zero-Halo Edge Composite (Direct port of composite_v5f_edge_frozen.py!)
+// =========================================================================
+function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
+  // 1. Unpack src RGB & predicted RGB + temporal-smoothed inner_mask
+  for (let i = 0; i < N256; i++) {
+    outR[i] = mouthRgba[i * 4 + 0] * 255.0;
+    outG[i] = mouthRgba[i * 4 + 1] * 255.0;
+    outB[i] = mouthRgba[i * 4 + 2] * 255.0;
+    const mRaw = mouthRgba[i * 4 + 3];
+    const mSm = 0.72 * mRaw + 0.28 * prevMskBuf[i];
+    prevMskBuf[i] = mRaw;
+    curMskBuf[i] = mSm;
+  }
+
+  // 2. Measure vertical inner mouth opening directly from predicted inner_mask (ZERO MediaPipe!)
+  let topY = -1, botY = -1;
+  for (let y = 90; y < 190; y++) {
+    let s = 0;
+    const row = y * 256;
+    for (let x = 108; x < 148; x++) s += curMskBuf[row + x];
+    if (s / 40.0 > 0.32) {
+      if (topY < 0) topY = y;
+      botY = y;
+    }
+  }
+  const gapFfhq = (topY >= 0 && botY > topY) ? (botY - topY) : 0.0;
+  const botYc = botY >= 0 ? botY : 126.0;
+  const topYc = topY >= 0 ? topY : 126.0;
+  const openGate = Math.max(0, Math.min(1, (gapFfhq - 2.0) / 4.5));
+
+  // 3. Corner-to-corner Lip-Chroma Mask (strictly vetoes bright chin skin g > 108!)
+  for (let i = 0; i < N256; i++) {
+    const r = outR[i], g = outG[i], b = outB[i];
+    const rg = r - g, rb = r - b;
+    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const cg = Math.max(0, Math.min(1, (rg - 7.0) / 11.0)) * Math.max(0, Math.min(1, (rb - 4.0) / 10.0));
+    const sv = Math.max(0, Math.min(1, (108.0 - g) / 22.0));
+    const tp = Math.max(0, Math.min(1, (mn - 102.0) / 40.0)) * Math.max(0, Math.min(1, (28.0 - rg) / 16.0));
+    const cv = Math.max(0, Math.min(1, (r - 22.0) / 22.0));
+    lipTmpA[i] = lipZoneArr[i] * cg * sv * (1.0 - tp) * cv * (1.0 - curMskBuf[i]);
+  }
+  dilate2D(lipTmpA, lipTmpB, lipMaskBuf, 1);
+  boxBlur2D(lipMaskBuf, lipTmpA, lipMaskBuf, 2);
+  for (let i = 0; i < N256; i++) lipMaskBuf[i] *= (1.0 - curMskBuf[i]);
+
+  // 4. Lower-to-Upper Crimson Shade Match (locks lower lip crimson chroma to upper lip!)
+  let upR = 0, upG = 0, upB = 0, upN = 0;
+  let loR = 0, loG = 0, loB = 0, loN = 0;
+  for (let y = 92; y < 174; y++) {
+    const row = y * 256;
+    for (let x = 74; x < 182; x++) {
+      const i = row + x;
+      const lm = lipMaskBuf[i];
+      if (lm > 0.50 && y < 123 && Math.abs(x - 128) < 34) {
+        upR += outR[i]; upG += outG[i]; upB += outB[i]; upN++;
+      } else if (lm > 0.40 && y >= 122) {
+        loR += outR[i]; loG += outG[i]; loB += outB[i]; loN++;
+      }
+    }
+  }
+  if (upN >= 30 && loN >= 35) {
+    upR /= upN; upG /= upN; upB /= upN;
+    loR /= loN; loG /= loN; loB /= loN;
+    // Preserve natural lower-lip highlight (+5 lum), shift R/G/B crimson balance to match upper lip!
+    const upLum = 0.299 * upR + 0.587 * upG + 0.114 * upB;
+    const loLum = 0.299 * loR + 0.587 * loG + 0.114 * loB;
+    const dLum = 0.65 * ((upLum + 5.0) - loLum);
+    const dR = (upR - upLum) - (loR - loLum);
+    const dG = (upG - upLum) - (loG - loLum);
+    const dB = (upB - upLum) - (loB - loLum);
+    for (let y = 118; y < 180; y++) {
+      const yRamp = Math.min(1.0, (y - 118.0) / 7.0);
+      const row = y * 256;
+      for (let x = 70; x < 186; x++) {
+        const i = row + x;
+        const a = lipMaskBuf[i] * yRamp * 0.92;
+        if (a > 0.005) {
+          outR[i] = Math.max(0, Math.min(255, outR[i] + (dLum + dR) * a));
+          outG[i] = Math.max(0, Math.min(255, outG[i] + (dLum + dG) * a));
+          outB[i] = Math.max(0, Math.min(255, outB[i] + (dLum + dB) * a));
+        }
+      }
+    }
+  }
+
+  // 5. Mandible-Tracked 1D Horizontal High-Pass Vertical Lip-Crease Transfer from sharp Wan 2.2 srcPx!
+  for (let i = 0; i < N256; i++) {
+    const sr = srcPx[i * 4 + 0], sg = srcPx[i * 4 + 1], sb = srcPx[i * 4 + 2];
+    blurTmpR[i] = sr; blurTmpG[i] = sg; blurTmpB[i] = sb;
+    const slr = Math.max(0, Math.min(1, (sr - sg - 14.0) / 14.0)) * lipZoneArr[i];
+    lipTmpA[i] = slr;
+    srcMouthCore[i] = Math.max(0, Math.min(1, (sr - sg - 10.0) / 14.0)) * Math.max(0, Math.min(1, (108.0 - sg) / 22.0)) * lipZoneArr[i];
+  }
+  boxBlur1DX(blurTmpR, hpSrcR, 4);
+  boxBlur1DX(blurTmpG, hpSrcG, 4);
+  boxBlur1DX(blurTmpB, hpSrcB, 4);
+  erode2D(lipTmpA, lipTmpB, srcLipCore, 3);
+  for (let i = 0; i < N256; i++) {
+    const gCore = srcLipCore[i];
+    hpSrcR[i] = (blurTmpR[i] - hpSrcR[i]) * gCore;
+    hpSrcG[i] = (blurTmpG[i] - hpSrcG[i]) * gCore;
+    hpSrcB[i] = (blurTmpB[i] - hpSrcB[i]) * gCore;
+  }
+  erode2D(lipMaskBuf, lipTmpA, lipTmpB, 2); // lip interior mask
+  const midSplit = gapFfhq > 2.0 ? 0.5 * (topYc + botYc) : 126.0;
+  const dyLower = Math.max(0, Math.min(32, Math.round(botYc - 126.0)));
+  for (let y = 92; y < 176; y++) {
+    const upW = Math.max(0, Math.min(1, (midSplit + 1.0 - y) / 5.0));
+    const loW = Math.max(0, Math.min(1, (y - (midSplit - 1.0)) / 5.0));
+    const syLo = y - dyLower;
+    const row = y * 256;
+    const rowLo = syLo >= 0 ? syLo * 256 : -1;
+    for (let x = 74; x < 182; x++) {
+      const i = row + x;
+      const li = lipTmpB[i];
+      if (li > 0.01) {
+        let dR = upW * 0.95 * hpSrcR[i];
+        let dG = upW * 0.95 * hpSrcG[i];
+        let dB = upW * 0.95 * hpSrcB[i];
+        if (rowLo >= 0 && loW > 0) {
+          const j = rowLo + x;
+          dR += loW * 1.10 * hpSrcR[j];
+          dG += loW * 1.10 * hpSrcG[j];
+          dB += loW * 1.10 * hpSrcB[j];
+        }
+        outR[i] = Math.max(0, Math.min(255, outR[i] + dR * li));
+        outG[i] = Math.max(0, Math.min(255, outG[i] + dG * li));
+        outB[i] = Math.max(0, Math.min(255, outB[i] + dB * li));
+      }
+    }
+  }
+
+  // 6. Deterministic Dual Rigid-Bone Teeth (80x80 oral box inside 256x256: x=[88..168], y=[88..168])
+  if (openGate > 0.01) {
+    const inBotFfhqY = botYc + 244.0;
+    const desiredLtTop = Math.max(370.0, inBotFfhqY - 4.2);
+    const dyLt = Math.round(desiredLtTop - 371.0);
+    const ox0 = 88, oy0 = 88;
+    for (let ly = 0; ly < 80; ly++) {
+      const sy = ly - dyLt;
+      const row256 = (oy0 + ly) * 256 + ox0;
+      const row80 = ly * 80;
+      for (let lx = 0; lx < 80; lx++) {
+        const p256 = row256 + lx;
+        const oa = curMskBuf[p256] * 0.98 * openGate;
+        if (oa > 0.005) {
+          const p80 = row80 + lx;
+          let r = oralUpper[p80 * 3 + 0];
+          let g = oralUpper[p80 * 3 + 1];
+          let b = oralUpper[p80 * 3 + 2];
+          if (sy >= 0 && sy < 80) {
+            const pSrc = sy * 80 + lx;
+            const la = oralLowerA[pSrc] * oralUpperOccl[p80];
+            if (la > 0.001) {
+              r = r * (1.0 - la) + oralLower[pSrc * 3 + 0] * la;
+              g = g * (1.0 - la) + oralLower[pSrc * 3 + 1] * la;
+              b = b * (1.0 - la) + oralLower[pSrc * 3 + 2] * la;
+            }
+          }
+          outR[p256] = outR[p256] * (1.0 - oa) + r * oa;
+          outG[p256] = outG[p256] * (1.0 - oa) + g * oa;
+          outB[p256] = outB[p256] * (1.0 - oa) + b * oa;
+        }
+      }
+    }
+  }
+
+  // 7. Ultra-Tight Zero-Halo Lip-Hugging Paste Mask (ZERO white chin halo!)
+  for (let i = 0; i < N256; i++) {
+    const mc = lipMaskBuf[i] > curMskBuf[i] ? lipMaskBuf[i] : curMskBuf[i];
+    unionMouth[i] = mc > srcMouthCore[i] ? mc : srcMouthCore[i];
+  }
+  dilate2D(unionMouth, lipTmpA, lipTmpB, 3);
+  boxBlur2D(lipTmpB, lipTmpA, tightPaste, 3);
+
+  // Subtle per-ring warm-skin tone nudge on the narrow skin rim (zero white halo!)
+  let sR = 0, sG = 0, sB = 0, pR = 0, pG = 0, pB = 0, rN = 0;
+  for (let i = 0; i < N256; i++) {
+    if (pasteOval[i] > 0.20 && unionMouth[i] < 0.08 && outG[i] > 95) {
+      sR += srcPx[i * 4 + 0]; sG += srcPx[i * 4 + 1]; sB += srcPx[i * 4 + 2];
+      pR += outR[i]; pG += outG[i]; pB += outB[i];
+      rN++;
+    }
+  }
+  const shR = rN > 30 ? Math.max(-35, Math.min(35, sR / rN - pR / rN)) : 0;
+  const shG = rN > 30 ? Math.max(-35, Math.min(35, sG / rN - pG / rN)) : 0;
+  const shB = rN > 30 ? Math.max(-35, Math.min(35, sB / rN - pB / rN)) : 0;
+
+  // Write RGBA into compImgData with tight zero-halo alpha!
+  const dst = compImgData.data;
+  for (let i = 0; i < N256; i++) {
+    const a = tightPaste[i] * pasteOval[i] * gain;
+    if (a < 0.004) {
+      dst[i * 4 + 3] = 0;
+      continue;
+    }
+    const rim = a * Math.max(0, 1.0 - lipMaskBuf[i] * 1.5) * Math.max(0, 1.0 - curMskBuf[i] * 1.5);
+    dst[i * 4 + 0] = Math.max(0, Math.min(255, Math.round(outR[i] + shR * rim)));
+    dst[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(outG[i] + shG * rim)));
+    dst[i * 4 + 2] = Math.max(0, Math.min(255, Math.round(outB[i] + shB * rim)));
+    dst[i * 4 + 3] = Math.max(0, Math.min(255, Math.round(a * 255.0)));
+  }
+  compCtx.putImageData(compImgData, 0, 0);
+
+  // Return anatomical jaw drop in 720p pixels
+  const frMeta = meta.frames[gidx];
+  const invM = frMeta.invM;
+  const scale720 = Math.hypot(invM[0], invM[3]);
+  const jawDrop = Math.max(0, Math.min(14.0, Math.max(0, gapFfhq * scale720 - 3.5) * 0.58 * gain));
+  return jawDrop;
+}
+
+// Fast GPU-accelerated 2D Canvas vertical chin-drop strip (0.2 ms!)
+function applyJawDropCanvas(targetMx, lipBotY, chinY, dropPx) {
+  if (dropPx < 0.4) return;
+  const bx1 = Math.max(0, Math.round(targetMx - 190));
+  const bw = Math.min(720 - bx1, 380);
+  const by1 = Math.max(0, Math.round(lipBotY - 6));
+  const bh = Math.min(1280 - by1, Math.min(210, Math.round((chinY - by1) + dropPx + 56)));
+  if (bh < 20 || bw < 40) return;
+
+  jawCtx.clearRect(0, 0, bw, bh);
+  jawCtx.drawImage(stage, bx1, by1, bw, bh, 0, 0, bw, bh);
+
+  const strips = 18;
+  const chinAfter = (chinY - by1) + dropPx + 4;
+  for (let s = 0; s < strips; s++) {
+    const y0 = Math.floor((s / strips) * bh);
+    const y1 = Math.floor(((s + 1) / strips) * bh);
+    const ym = 0.5 * (y0 + y1);
+    const up = Math.max(0, Math.min(1, ym / Math.max(12, chinY - by1)));
+    const upS = up * up * (3 - 2 * up);
+    const dn = Math.max(0, Math.min(1, ((chinAfter + 54) - ym) / 54));
+    const dnS = dn * dn * (3 - 2 * dn);
+    const dy = upS * dnS * dropPx;
+    const srcY = Math.max(0, y0 - dy);
+    const h = Math.max(1, y1 - y0);
+    stageCtx.drawImage(jawTmp, 0, srcY, bw, h, bx1, by1 + y0, bw, h);
+  }
+}
+
+// =========================================================================
+// Main 25 FPS Render Loop (Hardware Video Decode + LiteRT WebGPU Mouth!)
+// =========================================================================
+let lastFpsT = performance.now(), fpsFrames = 0, smoothJaw = 0;
+let renderInFlight = false;
+
+async function renderTick() {
+  requestAnimationFrame(renderTick);
+  if (!meta || renderInFlight) return;
+  const vid = videos[activeClipIdx];
+  if (!vid || vid.readyState < 2) return;
+
+  // Idle mode: pure 0% ML hardware-decoded Wan 2.2 9:16 portrait!
+  if (!isSpeaking || !speakState) {
+    stageCtx.setTransform(1, 0, 0, 1, 0, 0);
+    stageCtx.drawImage(vid, 0, 0, 720, 1280);
+    return;
+  }
+
+  const elapsed = audioCtx.currentTime - speakState.startTime;
+  if (elapsed >= speakState.duration + 0.16) {
+    isSpeaking = false;
+    speakState = null;
+    smoothJaw = 0;
+    prevMskBuf.fill(0);
+    setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+    return;
+  }
+
+  // Voice-synced word-by-word caption reveal (exact match to Pixel 10!)
+  if (speakState.aiEl && speakState.words && speakState.words.length > 0) {
+    const frac = Math.max(0, Math.min(1, elapsed / Math.max(0.05, speakState.duration)));
+    const shown = Math.max(1, Math.min(speakState.words.length, Math.ceil(frac * speakState.words.length)));
+    if (shown !== speakState.lastShownWords) {
+      speakState.lastShownWords = shown;
+      const prefix = speakState.prefixText ? (speakState.prefixText + ' ') : '';
+      speakState.aiEl.textContent = prefix + speakState.words.slice(0, shown).join(' ');
+      chatOverlay.scrollTop = chatOverlay.scrollHeight;
+    }
+  }
+
+  const fi = Math.max(0, Math.min(speakState.numFrames - 1, Math.floor(elapsed * 25.0)));
+  if (fi === speakState.lastFi) return; // Render cleanly at exact 25 FPS audio frames
+  speakState.lastFi = fi;
+  renderInFlight = true;
+
+  try {
+    const clipInfo = meta.clips[activeClipIdx];
+    const vFrame = Math.min(clipInfo.count - 1, Math.max(0, Math.round(vid.currentTime * 25.0)));
+    const gidx = clipInfo.offset + vFrame;
+    const frMeta = meta.frames[gidx];
+    const M = frMeta.M;
+    const invM = frMeta.invM;
+
+    // 1. Hardware 2D affine crop into 256x256 canonical FFHQ mouth space (0.2 ms)
+    cropCtx.setTransform(M[0], M[3], M[1], M[4], M[2], M[5]);
+    cropCtx.drawImage(vid, 0, 0, 720, 1280);
+    const srcPx = cropCtx.getImageData(0, 0, 256, 256).data;
+    for (let i = 0; i < N256; i++) {
+      srcRgbF32[i * 3 + 0] = srcPx[i * 4 + 0] / 255.0;
+      srcRgbF32[i * 3 + 1] = srcPx[i * 4 + 1] / 255.0;
+      srcRgbF32[i * 3 + 2] = srcPx[i * 4 + 2] / 255.0;
+    }
+
+    // 2. LiteRT.js WebGPU 8.9 MB Mouth Student Inference (~4-8 ms!)
+    const tGpu0 = performance.now();
+    const audCpu = new Tensor(speakState.chunks[fi], [1, 10, 5, 384]);
+    const srcCpu = new Tensor(srcRgbF32, [1, 256, 256, 3]);
+    const audGpu = await audCpu.moveTo('webgpu');
+    const srcGpu = await srcCpu.moveTo('webgpu');
+    audCpu.delete(); srcCpu.delete();
+
+    const outs = await mouthModel.run({ audio_feat: audGpu, src_img: srcGpu });
+    audGpu.delete(); srcGpu.delete();
+
+    const outHost = outs.mouth_rgba.accelerator === 'webgpu'
+      ? await outs.mouth_rgba.moveTo('wasm')
+      : outs.mouth_rgba;
+    const mouthRgba = new Float32Array(outHost.toTypedArray());
+    if (outHost !== outs.mouth_rgba) outHost.delete();
+    outs.mouth_rgba.delete();
+    const gpuMs = performance.now() - tGpu0;
+
+    // Smooth entry/exit fade over first 3 & last 4 frames
+    let gain = 1.0;
+    if (fi < 3) gain = (fi + 1) / 4.0;
+    else if (fi > speakState.numFrames - 5) gain = Math.max(0, (speakState.numFrames - fi) / 5.0);
+
+    // 3. Frozen Zero-Halo Composite + Draw onto 720x1280 stage!
+    const tComp0 = performance.now();
+    const rawJaw = buildFrozenComposite256(srcPx, mouthRgba, gidx, gain);
+    smoothJaw = 0.55 * rawJaw + 0.45 * smoothJaw;
+
+    stageCtx.setTransform(1, 0, 0, 1, 0, 0);
+    stageCtx.drawImage(vid, 0, 0, 720, 1280);
+    stageCtx.save();
+    stageCtx.setTransform(invM[0], invM[3], invM[1], invM[4], invM[2], invM[5]);
+    stageCtx.imageSmoothingEnabled = true;
+    stageCtx.imageSmoothingQuality = 'high';
+    stageCtx.drawImage(compCanvas, 0, 0);
+    stageCtx.restore();
+
+    const geom = frMeta.geom;
+    applyJawDropCanvas(geom[1], geom[4], geom[5], smoothJaw);
+    const compMs = performance.now() - tComp0;
+
+    fpsFrames++;
+    speakState.sumGpuMs = (speakState.sumGpuMs || 0) + gpuMs;
+    speakState.sumCompMs = (speakState.sumCompMs || 0) + compMs;
+    speakState.renderedCount = (speakState.renderedCount || 0) + 1;
+    const avgTot = (speakState.sumGpuMs + speakState.sumCompMs) / speakState.renderedCount;
+    fpsChip.textContent = `${Math.min(25, Math.round(1000 / Math.max(1, avgTot)))} fps Â· ${avgTot.toFixed(0)}ms`;
+    const now = performance.now();
+    if (now - lastFpsT >= 1000) {
+      console.log(`[AvatarV2] speaking: ${fpsFrames} rendered/s | avgGPU=${(speakState.sumGpuMs / speakState.renderedCount).toFixed(1)}ms | avgComp=${(speakState.sumCompMs / speakState.renderedCount).toFixed(1)}ms`);
+      fpsFrames = 0;
+      lastFpsT = now;
+    }
+  } catch (e) {
+    console.error('[renderTick]', e);
+  } finally {
+    renderInFlight = false;
+  }
+}
+
+// Gently cycle between the 3 seamless Wan 2.2 loops every ~10 seconds
+setInterval(() => {
+  const next = (activeClipIdx + 1) % videos.length;
+  if (videos[next]?.readyState >= 2) {
+    videos[next].currentTime = 0;
+    videos[next].play().catch(() => {});
+    activeClipIdx = next;
+  }
+}, 10240);
+
+// =========================================================================
+// Chrome Built-in Gemini Nano + Warm Windows SAPI Natural HD TTS
+// =========================================================================
+async function initGeminiNano() {
+  nanoApi = globalThis.LanguageModel || globalThis.ai?.languageModel || null;
+  if (!nanoApi) return false;
+  try {
+    const avail = typeof nanoApi.availability === 'function'
+      ? await nanoApi.availability({ expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] })
+      : (await nanoApi.capabilities?.())?.available;
+    if (avail === 'unavailable' || avail === 'no') return false;
+    nanoSession = await nanoApi.create({
+      initialPrompts: [{
+        role: 'system',
+        content: 'You are Christine, a warm, affectionate virtual girlfriend and vivid storyteller. Weave exciting, emotionally rich scenes that progress naturally across conversational turns, with every sentence adding something new and never repeating yourself. Keep each reply to 3 to 5 vivid spoken sentences. Return plain spoken text only with no markdown, stage directions, speaker labels, or emojis.',
+      }],
+      expectedInputs: [{ type: 'text', languages: ['en'] }],
+      expectedOutputs: [{ type: 'text', languages: ['en'] }],
+      temperature: 0.78,
+      topK: 40,
+    });
+    return true;
+  } catch (e) {
+    console.warn('Gemini Nano init note:', e);
+    return false;
+  }
+}
+
+async function decodeWav16k(arrayBuf) {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') await audioCtx.resume();
+  const decoded = await audioCtx.decodeAudioData(arrayBuf.slice(0));
+  const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0);
+  const rendered = await offline.startRendering();
+  return { pcm16k: rendered.getChannelData(0), origBuffer: decoded, duration: decoded.duration };
+}
+
+function splitIntoSpeechChunks(text) {
+  const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+  const chunks = [];
+  let cur = '';
+  for (const s of sentences) {
+    const t = s.trim();
+    if (!t) continue;
+    // Emit Sentence 1 immediately on its own for lowest possible TTFA!
+    if (chunks.length === 0 && !cur && t.length >= 10) {
+      chunks.push(t);
+      continue;
+    }
+    if ((cur + ' ' + t).trim().length > 180 && cur.length > 0) {
+      chunks.push(cur.trim());
+      cur = t;
+    } else {
+      cur = (cur + ' ' + t).trim();
+    }
+  }
+  if (cur.trim()) chunks.push(cur.trim());
+  return chunks.length ? chunks : [text];
+}
+
+// Minimal zero-dependency async queue (mirrors Pixel 10 Kotlin Channel pipeline!)
+class AsyncQueue {
+  constructor() { this.items = []; this.waiters = []; this.closed = false; }
+  push(item) {
+    if (this.closed) return;
+    if (this.waiters.length) this.waiters.shift()({ value: item, done: false });
+    else this.items.push(item);
+  }
+  close() {
+    this.closed = true;
+    while (this.waiters.length) this.waiters.shift()({ value: undefined, done: true });
+  }
+  next() {
+    if (this.items.length) return Promise.resolve({ value: this.items.shift(), done: false });
+    if (this.closed) return Promise.resolve({ value: undefined, done: true });
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+}
+
+function popReadySentence(buf) {
+  // Emit as soon as a real sentence ends (. ! ? followed by space) â€” minimum 18 chars so abbreviations don't split
+  const m = buf.match(/^([\s\S]{18,}?[.!?]+)(?:\s+|$)([\s\S]*)$/);
+  if (m) return { sentence: m[1].trim(), rest: m[2] };
+  // Or if a long opening clause hits >120 chars at a comma/semicolon, flush early for ultra-low TTFA!
+  if (buf.length > 120) {
+    const mc = buf.match(/^([\s\S]{55,130}?[,;:])\s+([\s\S]*)$/);
+    if (mc) return { sentence: mc[1].trim(), rest: mc[2] };
+  }
+  return null;
+}
+
+async function prepWebChunk(sentenceText, isFirst) {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') await audioCtx.resume();
+  const voice = voiceSelect.value || 'af_heart';
+  const syn = await synthesizeParadee(sentenceText, voice, 1.0);
+  const origBuffer = audioCtx.createBuffer(1, syn.pcm24k.length, syn.sampleRate);
+  origBuffer.copyToChannel(syn.pcm24k, 0);
+  const { chunks, numFrames, ms: wMs } = await extractWhisperChunks(syn.pcm16k);
+  return {
+    text: sentenceText,
+    isFirst,
+    origBuffer,
+    duration: syn.duration,
+    chunks,
+    numFrames,
+    ttsMs: syn.ms,
+    wMs,
+  };
+}
+
+let speakSeqToken = 0;
+
+function stopActiveSpeech() {
+  speakSeqToken++;
+  if (activeSource) { try { activeSource.stop(); } catch {} activeSource = null; }
+  isSpeaking = false;
+  speakState = null;
+  isBusy = false;
+  setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+}
+
+async function playPreparedChunk(cur, aiEl, spokenSoFar, turnT0) {
+  const words = cur.text.split(/\s+/).filter(Boolean);
+  if (cur.isFirst && turnT0) {
+    const ttfaMs = performance.now() - turnT0;
+    metaLatency.textContent = `TTFA ${(ttfaMs / 1000).toFixed(2)}s Â· Paradee ${cur.ttsMs.toFixed(0)}ms Â· Whisper ${cur.wMs.toFixed(0)}ms`;
+  } else {
+    metaLatency.textContent = `Paradee ${cur.ttsMs.toFixed(0)}ms Â· Whisper ${cur.wMs.toFixed(0)}ms`;
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = cur.origBuffer;
+  src.connect(audioCtx.destination);
+  const startAt = audioCtx.currentTime + 0.02;
+  if (cur.isFirst) { prevMskBuf.fill(0); smoothJaw = 0; }
+  speakState = {
+    chunks: cur.chunks,
+    numFrames: cur.numFrames,
+    duration: cur.duration,
+    startTime: startAt,
+    lastFi: -1,
+    aiEl,
+    prefixText: spokenSoFar,
+    words,
+    lastShownWords: 0,
+  };
+  isSpeaking = true;
+  setStatus('Speaking Â· WebGPU', 'speak');
+  src.start(startAt);
+  activeSource = src;
+  await new Promise((resolve) => { src.onended = resolve; });
+  if (aiEl) {
+    const nextFull = (spokenSoFar ? spokenSoFar + ' ' : '') + cur.text;
+    aiEl.textContent = nextFull;
+    chatOverlay.scrollTop = chatOverlay.scrollHeight;
+    return nextFull;
+  }
+  return spokenSoFar;
+}
+
+// Standalone helper (used by "Test Voice" button)
+async function speakReply(text, aiEl = null) {
+  const myToken = ++speakSeqToken;
+  const turnT0 = performance.now();
+  isBusy = true;
+  if (activeSource) { try { activeSource.stop(); } catch {} activeSource = null; }
+  const parts = splitIntoSpeechChunks(text);
+  setStatus('Paradee-8M synthesizingâ€¦', 'speak');
+  let spokenSoFar = '';
+  try {
+    let nextPromise = prepWebChunk(parts[0], true);
+    for (let k = 0; k < parts.length; k++) {
+      if (myToken !== speakSeqToken) break;
+      const cur = await nextPromise;
+      if (myToken !== speakSeqToken) break;
+      if (k + 1 < parts.length) nextPromise = prepWebChunk(parts[k + 1], false);
+      spokenSoFar = await playPreparedChunk(cur, aiEl, spokenSoFar, turnT0);
+    }
+  } catch (e) {
+    addBubble('sys', `Speech error: ${e.message}`);
+    setStatus('Ready Â· 38.2 MB', 'ready');
+  } finally {
+    if (myToken === speakSeqToken) {
+      isSpeaking = false;
+      speakState = null;
+      isBusy = false;
+      setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+    }
+  }
+}
+
+let chromiumStubWarned = false;
+
+// Full 3-Stage Concurrent Sentence-Level Streaming Pipeline:
+//   Stage 1 (Gemini Nano stream) -> sentenceQ -> Stage 2 (Paradee-8M CPU + Whisper GPU) -> preparedQ -> Stage 3 (WebGPU 25fps + synced captions!)
+async function handleUserMessage(rawText) {
+  const text = rawText.trim();
+  if (!text) return;
+  if (isBusy) stopActiveSpeech();
+
+  const myToken = ++speakSeqToken;
+  const turnT0 = performance.now();
+  msgInput.value = '';
+  updateActionIcon();
+  addBubble('user', text);
+
+  isBusy = true;
+  setStatus(nanoSession ? 'Gemini Nano streamingâ€¦' : 'Paradee-8M synthesizingâ€¦', 'speak');
+  const aiEl = addBubble('ai', 'â€¦');
+
+  const sentenceQ = new AsyncQueue();
+  const preparedQ = new AsyncQueue();
+
+  try {
+    if (!nanoSession && !chromiumStubWarned) await initGeminiNano();
+
+    // Stage 1: LLM Token Stream -> Sentence Chunker (emits Sentence 1 immediately!)
+    const llmTask = (async () => {
+      try {
+        if (nanoSession) {
+          let fullSoFar = '';
+          let pending = '';
+          let isChromiumEcho = false;
+          if (typeof nanoSession.promptStreaming === 'function') {
+            const stream = nanoSession.promptStreaming(text);
+            for await (const rawChunk of stream) {
+              if (myToken !== speakSeqToken) break;
+              const delta = (rawChunk.length >= fullSoFar.length && rawChunk.startsWith(fullSoFar))
+                ? rawChunk.slice(fullSoFar.length)
+                : rawChunk;
+              fullSoFar += delta;
+              if (fullSoFar.startsWith('On-device model is not available in Chromium')) {
+                isChromiumEcho = true;
+                break;
+              }
+              pending += delta.replace(/[*_`#]/g, '');
+              let popped;
+              while ((popped = popReadySentence(pending)) !== null) {
+                sentenceQ.push(popped.sentence);
+                pending = popped.rest;
+              }
+            }
+          } else {
+            const resp = await nanoSession.prompt(text);
+            if (resp.startsWith('On-device model is not available in Chromium')) {
+              isChromiumEcho = true;
+            } else {
+              pending = resp.replace(/[*_`#]/g, '');
+            }
+          }
+          if (isChromiumEcho) {
+            try { nanoSession.destroy?.(); } catch {}
+            nanoSession = null;
+            if (!chromiumStubWarned) {
+              chromiumStubWarned = true;
+              addBubble('sys', 'Direct TTS mode (Paradee-8M af_heart) â€” open in Google Chrome for Gemini Nano chat');
+            }
+            for (const s of splitIntoSpeechChunks(text)) sentenceQ.push(s);
+          } else if (pending.trim() && myToken === speakSeqToken) {
+            for (const s of splitIntoSpeechChunks(pending.trim())) sentenceQ.push(s);
+          }
+        } else {
+          for (const s of splitIntoSpeechChunks(text)) sentenceQ.push(s);
+        }
+      } finally {
+        sentenceQ.close();
+      }
+    })();
+
+    // Stage 2: Paradee-8M (WASM CPU) + Whisper Tiny (WebGPU FP32) Prefetcher
+    const prepTask = (async () => {
+      let idx = 0;
+      try {
+        while (myToken === speakSeqToken) {
+          const { value: sent, done } = await sentenceQ.next();
+          if (done || myToken !== speakSeqToken) break;
+          const clean = String(sent || '').trim();
+          if (!clean) continue;
+          const prepared = await prepWebChunk(clean, idx === 0);
+          idx++;
+          if (myToken !== speakSeqToken) break;
+          preparedQ.push(prepared);
+        }
+      } finally {
+        preparedQ.close();
+      }
+    })();
+
+    // Stage 3: Live 25 FPS Lip-Sync + Word-by-Word Caption Reveal!
+    let spokenSoFar = '';
+    while (myToken === speakSeqToken) {
+      const { value: cur, done } = await preparedQ.next();
+      if (done || myToken !== speakSeqToken) break;
+      spokenSoFar = await playPreparedChunk(cur, aiEl, spokenSoFar, turnT0);
+    }
+    await Promise.all([llmTask, prepTask]);
+  } catch (e) {
+    aiEl.textContent = `Oops: ${e.message}`;
+    setStatus('Ready Â· 38.2 MB', 'ready');
+  } finally {
+    if (myToken === speakSeqToken) {
+      isSpeaking = false;
+      speakState = null;
+      isBusy = false;
+      setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+    }
+  }
+}
+
+// Smart Dual-Action Button: Mic when empty, Send when typing!
+function toggleMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { addBubble('sys', 'Voice mic requires Chrome SpeechRecognition.'); return; }
+  if (isListening && recognition) { recognition.stop(); return; }
+  recognition = new SR();
+  recognition.lang = 'en-US';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.onstart = () => {
+    isListening = true;
+    actionBtn.classList.add('listening');
+    setStatus('Listeningâ€¦', 'speak');
+  };
+  recognition.onresult = (e) => {
+    const transcript = Array.from(e.results).map(r => r[0].transcript).join('');
+    msgInput.value = transcript;
+    updateActionIcon();
+    if (e.results[e.results.length - 1].isFinal && transcript.trim()) {
+      handleUserMessage(transcript);
+    }
+  };
+  recognition.onend = () => {
+    isListening = false;
+    actionBtn.classList.remove('listening');
+    if (!isSpeaking && !isBusy) setStatus(nanoSession ? 'Gemini Nano Â· 29.7 MB' : 'Ready Â· 29.7 MB', 'ready');
+  };
+  recognition.onerror = () => {
+    isListening = false;
+    actionBtn.classList.remove('listening');
+  };
+  recognition.start();
+}
+
+actionBtn.onclick = () => {
+  if (msgInput.value.trim().length > 0) handleUserMessage(msgInput.value);
+  else toggleMic();
+};
+msgInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && msgInput.value.trim()) handleUserMessage(msgInput.value);
+});
+
+// =========================================================================
+// Boot Everything (Zero Python, 29.68 MB Total!)
+// =========================================================================
+async function boot() {
+  try {
+    if (!await isWebGPUSupported()) throw new Error('WebGPU not supported in this browser.');
+
+    bootSub.textContent = 'Loading 9:16 Wan 2.2 loops & oral plates (5.3 MB)â€¦';
+    meta = await (await fetch('./models/bundle/christine_meta.json')).json();
+
+    // Load 3 seamless H.264 loops in parallel
+    await Promise.all(meta.clips.map((c, idx) => new Promise((resolve) => {
+      const v = videos[idx];
+      v.src = `./models/bundle/${c.file}`;
+      v.addEventListener('loadeddata', () => { v.play().catch(() => {}); resolve(); }, { once: true });
+      v.addEventListener('error', () => resolve(), { once: true });
+      v.load();
+    })));
+
+    [melFilters, oralUpper, oralLower, oralLowerA, oralUpperOccl, pasteOval] = await Promise.all([
+      fetchF32('./models/bundle/whisper_mel_filters_80x201.bin'),
+      fetchF32('./models/bundle/oral_upper_80x80_rgb.bin'),
+      fetchF32('./models/bundle/oral_lower_80x80_rgb.bin'),
+      fetchF32('./models/bundle/oral_lower_80x80_a.bin'),
+      fetchF32('./models/bundle/oral_upper_occl_80x80.bin'),
+      fetchF32('./models/bundle/paste_oval_256x256.bin'),
+    ]);
+
+    bootSub.textContent = 'Compiling LiteRT WebGPU (24.6 MB) & Paradee-8M CPU TTS (8.5 MB)â€¦';
+    await loadLiteRt('./vendor/litert/wasm/', { jspi: true });
+
+    const [wBytes, mBytes, paradeeInfo, nanoOk] = await Promise.all([
+      fetch('./models/whisper_tiny_enc_fp16w.tflite?v=2').then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
+      fetch('./models/christine_mouth_256_fp16w.tflite?v=2').then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
+      initParadeeTts((msg) => { bootSub.textContent = msg; }),
+      initGeminiNano(),
+    ]);
+    whisperModel = await loadAndCompile(wBytes, { accelerator: 'webgpu', gpuOptions: { precision: 'fp32' } });
+    mouthModel = await loadAndCompile(mBytes, { accelerator: 'webgpu', gpuOptions: { precision: 'fp16' } });
+
+    const voices = paradeeInfo.voices || ['af_heart', 'bf_isabella', 'am_puck', 'bm_fable'];
+    const labels = {
+      af_heart: 'af_heart (US Female Â· Christine)',
+      bf_isabella: 'bf_isabella (UK Female)',
+      am_puck: 'am_puck (US Male)',
+      bm_fable: 'bm_fable (UK Male)',
+    };
+    voiceSelect.innerHTML = '';
+    for (const v of voices) {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = labels[v] || v;
+      voiceSelect.appendChild(opt);
+    }
+    const savedVoice = (() => { try { return localStorage.getItem('avatarv2_paradee_voice'); } catch { return null; } })();
+    voiceSelect.value = (savedVoice && voices.includes(savedVoice)) ? savedVoice : 'af_heart';
+    voiceSelect.onchange = () => {
+      try { localStorage.setItem('avatarv2_paradee_voice', voiceSelect.value); } catch {}
+    };
+
+    actionBtn.disabled = false;
+    bootVeil.classList.add('hidden');
+    setStatus(nanoOk ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+    addBubble('sys', nanoOk
+      ? '100% in-browser: Gemini Nano + Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB)'
+      : '100% in-browser: Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB) â€” type anything to speak!');
+    requestAnimationFrame(renderTick);
+  } catch (e) {
+    bootSub.textContent = `Boot failed: ${e.message}`;
+    console.error(e);
+  }
+}
+
+window.addEventListener('pagehide', () => {
+  try { whisperModel?.delete(); mouthModel?.delete(); nanoSession?.destroy?.(); releaseParadeeTts(); unloadLiteRt(); } catch {}
+});
+
+boot();
+</script>
+</body>
+</html>
+

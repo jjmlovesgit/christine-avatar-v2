@@ -362,6 +362,13 @@
         <option value="long">Long (3–5 sentences)</option>
       </select>
     </div>
+    <div style="display:flex; flex-direction:column; gap:4px;">
+      <div class="row">
+        <span id="promptLabel" style="font-size:11px; color:var(--muted);">Prompt</span>
+        <button id="btnResetPrompt" type="button" style="flex:none; padding:2px 7px; font-size:10px;">Reset</button>
+      </div>
+      <textarea id="promptInput" rows="3" style="width:100%; resize:vertical; background:rgba(255,255,255,0.08); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 8px; font:11px/1.35 inherit; outline:none;" placeholder="Personality prompt for this avatar…"></textarea>
+    </div>
     <div class="row">
       <button id="btnTestSpeak">Test Voice</button>
       <button id="btnClearChat">Clear Chat</button>
@@ -418,6 +425,9 @@ const speedVal = $('speedVal');
 const sizeRange = $('sizeRange');
 const sizeVal = $('sizeVal');
 const lengthSelect = $('lengthSelect');
+const promptInput = $('promptInput');
+const promptLabel = $('promptLabel');
+const btnResetPrompt = $('btnResetPrompt');
 const metaLatency = $('metaLatency');
 
 // Offscreen 256x256 canonical canvases (zero GC allocation per frame!)
@@ -460,14 +470,55 @@ const AVATARS = {
     bundleDir: './models/bundle',
     metaFile: 'christine_meta.json',
     mouthModel: './models/christine_mouth_256_fp16w.tflite?v=2',
+    defaultVoice: 'af_heart',
+    defaultSpeed: '0.85',
+    defaultLength: 'short',
+    defaultPrompt:
+      'You are Christine, a warm, affectionate virtual girlfriend and vivid storyteller. ' +
+      'Weave exciting, emotionally rich scenes that progress naturally across conversational turns, with every sentence adding something new and never repeating yourself.',
   },
   reya: {
     name: 'Reya',
     bundleDir: './models/reya_bundle',
     metaFile: 'reya_meta.json',
     mouthModel: './models/reya_mouth_256_fp16w.tflite?v=2',
+    defaultVoice: 'af_heart',
+    defaultSpeed: '0.85',
+    defaultLength: 'short',
+    defaultPrompt:
+      'You are Reya, a bold, magnetic, affectionate virtual companion and vivid storyteller. ' +
+      'Weave exciting, emotionally rich scenes that progress naturally across conversational turns, with every sentence adding something new and never repeating yourself.',
   },
 };
+
+function getAvatarProfile(id) {
+  const av = AVATARS[id] || AVATARS.christine;
+  const defaults = {
+    voice: av.defaultVoice,
+    speed: av.defaultSpeed,
+    length: av.defaultLength,
+    prompt: av.defaultPrompt,
+  };
+  try {
+    const raw = localStorage.getItem(`avatarv2_profile_${id}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        voice: parsed.voice || defaults.voice,
+        speed: parsed.speed || defaults.speed,
+        length: (parsed.length === 'long' || parsed.length === 'short') ? parsed.length : defaults.length,
+        prompt: (typeof parsed.prompt === 'string' && parsed.prompt.trim()) ? parsed.prompt : defaults.prompt,
+      };
+    }
+  } catch {}
+  return defaults;
+}
+
+function saveAvatarProfile(id, patch) {
+  const next = { ...getAvatarProfile(id), ...patch };
+  try { localStorage.setItem(`avatarv2_profile_${id}`, JSON.stringify(next)); } catch {}
+  return next;
+}
 const urlAvatar = new URLSearchParams(window.location.search).get('avatar');
 let activeAvatarId = (urlAvatar && AVATARS[urlAvatar])
   ? urlAvatar
@@ -556,7 +607,8 @@ voiceToggleBtn.onclick = () => voicePopover.classList.toggle('open');
 $('btnClearChat').onclick = () => { chatOverlay.innerHTML = ''; voicePopover.classList.remove('open'); };
 $('btnTestSpeak').onclick = () => {
   voicePopover.classList.remove('open');
-  if (!isBusy) speakReply("Hey! I'm Christine, running live at twenty-nine megabytes right in your browser.");
+  const avName = AVATARS[activeAvatarId]?.name || 'Christine';
+  if (!isBusy) speakReply(`Hey! I'm ${avName}, running live right in your browser.`);
 };
 
 async function fetchF32(url) {
@@ -1181,8 +1233,9 @@ async function initGeminiNano() {
       ? await nanoApi.availability({ expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] })
       : (await nanoApi.capabilities?.())?.available;
     if (avail === 'unavailable' || avail === 'no') return false;
-    const isLong = (lengthSelect?.value || (() => { try { return localStorage.getItem('avatarv2_reply_length'); } catch { return 'short'; } })()) === 'long';
-    const avName = AVATARS[activeAvatarId]?.name || 'Christine';
+    const prof = getAvatarProfile(activeAvatarId);
+    const isLong = (lengthSelect?.value || prof.length) === 'long';
+    const basePrompt = (promptInput?.value?.trim() || prof.prompt).trim();
     const lenRule = isLong
       ? 'Reply with 3 to 5 vivid spoken sentences, with every sentence adding something new.'
       : 'Reply with ONE single vivid spoken sentence only (under 22 words). Stop immediately after that first sentence and never write a second sentence.';
@@ -1190,9 +1243,8 @@ async function initGeminiNano() {
       initialPrompts: [{
         role: 'system',
         content:
-          `You are ${avName}, a warm, affectionate virtual girlfriend and vivid storyteller. ` +
-          'Weave exciting, emotionally rich scenes that progress naturally across conversational turns, with every sentence adding something new and never repeating yourself. ' +
-          lenRule + ' Return plain spoken text only with no markdown, stage directions, speaker labels, or emojis.',
+          `${basePrompt} ${lenRule} ` +
+          'Return plain spoken text only with no markdown, stage directions, speaker labels, or emojis.',
       }],
       expectedInputs: [{ type: 'text', languages: ['en'] }],
       expectedOutputs: [{ type: 'text', languages: ['en'] }],
@@ -1547,9 +1599,17 @@ async function boot() {
     if (!await isWebGPUSupported()) throw new Error('WebGPU not supported in this browser.');
 
     const av = AVATARS[activeAvatarId] || AVATARS.christine;
+    const initProf = getAvatarProfile(activeAvatarId);
+    document.title = `${av.name} — Avatar v2 (LiteRT WebGPU + Gemini Nano)`;
+    const bootTitleEl = document.querySelector('.boot-title');
+    if (bootTitleEl) bootTitleEl.textContent = `${av.name} · Avatar v2`;
+    if (promptLabel) promptLabel.textContent = `${av.name} Prompt`;
+    if (promptInput) promptInput.value = initProf.prompt;
+    if (lengthSelect) lengthSelect.value = initProf.length;
     if (avatarSelect) {
       avatarSelect.value = activeAvatarId;
       avatarSelect.onchange = () => {
+        if (promptInput) saveAvatarProfile(activeAvatarId, { prompt: promptInput.value.trim() || av.defaultPrompt });
         try { localStorage.setItem('avatarv2_active_avatar', avatarSelect.value); } catch {}
         const u = new URL(window.location.href);
         u.searchParams.set('avatar', avatarSelect.value);
@@ -1601,9 +1661,16 @@ async function boot() {
     whisperModel = await loadAndCompile(wBytes, { accelerator: 'webgpu', gpuOptions: { precision: 'fp32' } });
     mouthModel = await loadAndCompile(mBytes, { accelerator: 'webgpu', gpuOptions: { precision: 'fp16' } });
 
+    const prof = getAvatarProfile(activeAvatarId);
+    document.title = `${av.name} — Avatar v2 (LiteRT WebGPU + Gemini Nano)`;
+    const bootTitleEl = document.querySelector('.boot-title');
+    if (bootTitleEl) bootTitleEl.textContent = `${av.name} · Avatar v2`;
+    if (promptLabel) promptLabel.textContent = `${av.name} Prompt`;
+    if (promptInput) promptInput.value = prof.prompt;
+
     const voices = paradeeInfo.voices || ['af_heart', 'bf_isabella', 'am_puck', 'bm_fable'];
     const labels = {
-      af_heart: 'af_heart (US Female · Christine)',
+      af_heart: 'af_heart (US Female)',
       bf_isabella: 'bf_isabella (UK Female)',
       am_puck: 'am_puck (US Male)',
       bm_fable: 'bm_fable (UK Male)',
@@ -1615,21 +1682,17 @@ async function boot() {
       opt.textContent = labels[v] || v;
       voiceSelect.appendChild(opt);
     }
-    const savedVoice = (() => { try { return localStorage.getItem('avatarv2_paradee_voice'); } catch { return null; } })();
-    voiceSelect.value = (savedVoice && voices.includes(savedVoice)) ? savedVoice : 'af_heart';
+    voiceSelect.value = voices.includes(prof.voice) ? prof.voice : av.defaultVoice;
     voiceSelect.onchange = () => {
-      try { localStorage.setItem('avatarv2_paradee_voice', voiceSelect.value); } catch {}
+      saveAvatarProfile(activeAvatarId, { voice: voiceSelect.value });
     };
-    const savedSpeed = (() => { try { return localStorage.getItem('avatarv2_paradee_speed'); } catch { return null; } })();
-    if (savedSpeed && speedRange) {
-      speedRange.value = savedSpeed;
-      speedVal.textContent = `${Number(savedSpeed).toFixed(2)}×`;
-    }
     if (speedRange) {
+      speedRange.value = prof.speed;
+      speedVal.textContent = `${Number(prof.speed).toFixed(2)}×`;
       speedRange.oninput = () => {
         const v = Number(speedRange.value).toFixed(2);
         speedVal.textContent = `${v}×`;
-        try { localStorage.setItem('avatarv2_paradee_speed', v); } catch {}
+        saveAvatarProfile(activeAvatarId, { speed: v });
       };
     }
     const applyStageSize = (pct) => {
@@ -1646,17 +1709,39 @@ async function boot() {
         try { localStorage.setItem('avatarv2_stage_size', sizeRange.value); } catch {}
       };
     }
-    const savedLen = (() => { try { return localStorage.getItem('avatarv2_reply_length'); } catch { return null; } })();
+    const rebuildNanoSession = async () => {
+      if (nanoSession) {
+        try { nanoSession.destroy?.(); } catch {}
+        nanoSession = null;
+        await initGeminiNano();
+      }
+    };
     if (lengthSelect) {
-      if (savedLen === 'long' || savedLen === 'short') lengthSelect.value = savedLen;
+      lengthSelect.value = prof.length;
       lengthSelect.onchange = async () => {
-        try { localStorage.setItem('avatarv2_reply_length', lengthSelect.value); } catch {}
-        if (nanoSession) {
-          try { nanoSession.destroy?.(); } catch {}
-          nanoSession = null;
-          await initGeminiNano();
-        }
+        saveAvatarProfile(activeAvatarId, { length: lengthSelect.value });
+        await rebuildNanoSession();
       };
+    }
+    if (promptInput) {
+      let promptTimer = null;
+      const commitPrompt = async () => {
+        const txt = promptInput.value.trim() || av.defaultPrompt;
+        saveAvatarProfile(activeAvatarId, { prompt: txt });
+        await rebuildNanoSession();
+      };
+      promptInput.oninput = () => {
+        clearTimeout(promptTimer);
+        promptTimer = setTimeout(commitPrompt, 600);
+      };
+      promptInput.onchange = commitPrompt;
+      if (btnResetPrompt) {
+        btnResetPrompt.onclick = async () => {
+          promptInput.value = av.defaultPrompt;
+          saveAvatarProfile(activeAvatarId, { prompt: av.defaultPrompt });
+          await rebuildNanoSession();
+        };
+      }
     }
 
     actionBtn.disabled = false;

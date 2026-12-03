@@ -337,6 +337,10 @@
       <span id="metaLatency" style="font-size:10.5px; color:var(--muted);">—</span>
     </div>
     <select id="voiceSelect"><option>Loading Paradee-8M…</option></select>
+    <div class="row" style="gap:8px;">
+      <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Speed <strong id="speedVal" style="color:var(--text);">0.85×</strong></span>
+      <input id="speedRange" type="range" min="0.65" max="1.15" step="0.05" value="0.85" style="flex:1; accent-color:var(--accent); cursor:pointer;" />
+    </div>
     <div class="row">
       <button id="btnTestSpeak">Test Voice</button>
       <button id="btnClearChat">Clear Chat</button>
@@ -387,6 +391,8 @@ const bootSub = $('bootSub');
 const voiceToggleBtn = $('voiceToggleBtn');
 const voicePopover = $('voicePopover');
 const voiceSelect = $('voiceSelect');
+const speedRange = $('speedRange');
+const speedVal = $('speedVal');
 const metaLatency = $('metaLatency');
 
 // Offscreen 256x256 canonical canvases (zero GC allocation per frame!)
@@ -1178,7 +1184,8 @@ async function prepWebChunk(sentenceText, isFirst) {
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === 'suspended') await audioCtx.resume();
   const voice = voiceSelect.value || 'af_heart';
-  const syn = await synthesizeParadee(sentenceText, voice, 1.0);
+  const speed = Math.max(0.65, Math.min(1.15, Number(speedRange?.value) || 0.85));
+  const syn = await synthesizeParadee(sentenceText, voice, speed);
   const origBuffer = audioCtx.createBuffer(1, syn.pcm24k.length, syn.sampleRate);
   origBuffer.copyToChannel(syn.pcm24k, 0);
   const { chunks, numFrames, ms: wMs } = await extractWhisperChunks(syn.pcm16k);
@@ -1493,6 +1500,18 @@ async function boot() {
     voiceSelect.onchange = () => {
       try { localStorage.setItem('avatarv2_paradee_voice', voiceSelect.value); } catch {}
     };
+    const savedSpeed = (() => { try { return localStorage.getItem('avatarv2_paradee_speed'); } catch { return null; } })();
+    if (savedSpeed && speedRange) {
+      speedRange.value = savedSpeed;
+      speedVal.textContent = `${Number(savedSpeed).toFixed(2)}×`;
+    }
+    if (speedRange) {
+      speedRange.oninput = () => {
+        const v = Number(speedRange.value).toFixed(2);
+        speedVal.textContent = `${v}×`;
+        try { localStorage.setItem('avatarv2_paradee_speed', v); } catch {}
+      };
+    }
 
     actionBtn.disabled = false;
     bootVeil.classList.add('hidden');

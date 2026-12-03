@@ -417,18 +417,17 @@ compCanvas.width = 256; compCanvas.height = 256;
 const compCtx = compCanvas.getContext('2d');
 const compImgData = compCtx.createImageData(256, 256);
 
-// Double-buffered canonical mouth canvases for silky 60Hz temporal interpolation on slower laptop iGPUs!
-const prevMouthCanvas = document.createElement('canvas');
-prevMouthCanvas.width = 256; prevMouthCanvas.height = 256;
-const prevMouthCtx = prevMouthCanvas.getContext('2d');
-
-const curMouthCanvas = document.createElement('canvas');
-curMouthCanvas.width = 256; curMouthCanvas.height = 256;
-const curMouthCtx = curMouthCanvas.getContext('2d');
+// Atomic 720x1280 snapshot canvas so crop (M) and paste (invM) ALWAYS use the EXACT SAME video frame (0.00px wiggle!)
+const bgSnapCanvas = document.createElement('canvas');
+bgSnapCanvas.width = 720; bgSnapCanvas.height = 1280;
+const bgSnapCtx = bgSnapCanvas.getContext('2d');
 
 const jawTmp = document.createElement('canvas');
 jawTmp.width = 720; jawTmp.height = 220;
 const jawCtx = jawTmp.getContext('2d');
+
+// Exact hardware-decoded video frame index per clip (via requestVideoFrameCallback — zero currentTime drift!)
+const vidExactFrame = [0, 0, 0];
 
 // State
 let meta = null;
@@ -972,32 +971,32 @@ function applyJawDropCanvas(targetMx, lipBotY, chinY, dropPx) {
 }
 
 // =========================================================================
-// Main 60Hz Display + Adaptive 25 FPS LiteRT WebGPU Mouth Loop
-// Decouples canvas rendering from GPU inference so slower laptop iGPUs (>40ms)
-// keep silky 60Hz head/eye motion + smooth temporal mouth interpolation + audio lookahead!
+// Main 25 FPS Atomic Zero-Wiggle Render Loop (Pixel 10 Architecture on Web!)
+// Uses requestVideoFrameCallback exact mediaTime + atomic bgSnapCanvas so crop (M)
+// and paste (invM) ALWAYS lock to the EXACT SAME video frame — 0.00 px mouth wiggle!
 // =========================================================================
 let lastFpsT = performance.now(), fpsFrames = 0, smoothJaw = 0;
 let inferInFlight = false;
 let emaTotMs = 15.0;
-let hasPrevMouth = false;
-let hasCurMouth = false;
-let prevJawVal = 0;
-let curJawVal = 0;
-let lastInferDoneT = 0;
-let lastInferIntervalMs = 40;
 
 async function runMouthInference(fi, vid, stateRef) {
   inferInFlight = true;
   try {
     const clipInfo = meta.clips[activeClipIdx];
-    const vFrame = Math.min(clipInfo.count - 1, Math.max(0, Math.round(vid.currentTime * 25.0)));
+    const hasRvfc = typeof vid.requestVideoFrameCallback === 'function';
+    const rawVf = hasRvfc ? vidExactFrame[activeClipIdx] : Math.round(vid.currentTime * 25.0);
+    const vFrame = Math.min(clipInfo.count - 1, Math.max(0, rawVf));
     const gidx = clipInfo.offset + vFrame;
     const frMeta = meta.frames[gidx];
     const M = frMeta.M;
+    const invM = frMeta.invM;
+    const geom = frMeta.geom;
 
-    // 1. Hardware 2D affine crop into 256x256 canonical FFHQ mouth space (0.2 ms)
+    // 1. Atomic snapshot of the exact hardware-decoded video frame -> crop with matching M (0.00px drift!)
+    bgSnapCtx.setTransform(1, 0, 0, 1, 0, 0);
+    bgSnapCtx.drawImage(vid, 0, 0, 720, 1280);
     cropCtx.setTransform(M[0], M[3], M[1], M[4], M[2], M[5]);
-    cropCtx.drawImage(vid, 0, 0, 720, 1280);
+    cropCtx.drawImage(bgSnapCanvas, 0, 0, 720, 1280);
     const srcPx = cropCtx.getImageData(0, 0, 256, 256).data;
     for (let i = 0; i < N256; i++) {
       srcRgbF32[i * 3 + 0] = srcPx[i * 4 + 0] / 255.0;
@@ -1024,7 +1023,6 @@ async function runMouthInference(fi, vid, stateRef) {
     outs.mouth_rgba.delete();
     const gpuMs = performance.now() - tGpu0;
 
-    // If playback moved on or stopped while GPU was running, discard cleanly
     if (speakState !== stateRef || !isSpeaking) return;
 
     // Smooth entry/exit fade over first 3 & last 4 frames
@@ -1032,26 +1030,21 @@ async function runMouthInference(fi, vid, stateRef) {
     if (fi < 3) gain = (fi + 1) / 4.0;
     else if (fi > stateRef.numFrames - 5) gain = Math.max(0, (stateRef.numFrames - fi) / 5.0);
 
-    // 3. Frozen Zero-Halo Composite into canonical 256x256 buffer
+    // 3. Frozen Zero-Halo Composite + Atomic Blit onto Stage using the EXACT SAME frame's invM & geom!
     const tComp0 = performance.now();
     const rawJaw = buildFrozenComposite256(srcPx, mouthRgba, gidx, gain);
     smoothJaw = 0.55 * rawJaw + 0.45 * smoothJaw;
-    const compMs = performance.now() - tComp0;
 
-    // Double-buffer swap for smooth temporal blending on slower GPUs
-    const now = performance.now();
-    if (hasCurMouth) {
-      prevMouthCtx.clearRect(0, 0, 256, 256);
-      prevMouthCtx.drawImage(curMouthCanvas, 0, 0);
-      hasPrevMouth = true;
-      prevJawVal = curJawVal;
-      lastInferIntervalMs = Math.max(40, Math.min(180, now - lastInferDoneT));
-    }
-    curMouthCtx.clearRect(0, 0, 256, 256);
-    curMouthCtx.drawImage(compCanvas, 0, 0);
-    hasCurMouth = true;
-    curJawVal = smoothJaw;
-    lastInferDoneT = now;
+    stageCtx.setTransform(1, 0, 0, 1, 0, 0);
+    stageCtx.drawImage(bgSnapCanvas, 0, 0, 720, 1280);
+    stageCtx.save();
+    stageCtx.setTransform(invM[0], invM[3], invM[1], invM[4], invM[2], invM[5]);
+    stageCtx.imageSmoothingEnabled = true;
+    stageCtx.imageSmoothingQuality = 'high';
+    stageCtx.drawImage(compCanvas, 0, 0);
+    stageCtx.restore();
+    applyJawDropCanvas(geom[1], geom[4], geom[5], smoothJaw);
+    const compMs = performance.now() - tComp0;
 
     const totMs = gpuMs + compMs;
     emaTotMs = 0.72 * emaTotMs + 0.28 * totMs;
@@ -1061,11 +1054,10 @@ async function runMouthInference(fi, vid, stateRef) {
     stateRef.renderedCount = (stateRef.renderedCount || 0) + 1;
     const avgTot = (stateRef.sumGpuMs + stateRef.sumCompMs) / stateRef.renderedCount;
     const mlFps = Math.min(25, Math.round(1000 / Math.max(1, avgTot)));
-    fpsChip.textContent = emaTotMs > 38
-      ? `${mlFps} fps · ${avgTot.toFixed(0)}ms · smooth`
-      : `${mlFps} fps · ${avgTot.toFixed(0)}ms`;
+    fpsChip.textContent = `${mlFps} fps · ${avgTot.toFixed(0)}ms`;
+    const now = performance.now();
     if (now - lastFpsT >= 1000) {
-      console.log(`[AvatarV2] speaking: ${fpsFrames} ML/s | avgGPU=${(stateRef.sumGpuMs / stateRef.renderedCount).toFixed(1)}ms | avgComp=${(stateRef.sumCompMs / stateRef.renderedCount).toFixed(1)}ms | smooth=${emaTotMs > 38}`);
+      console.log(`[AvatarV2] speaking: ${fpsFrames} fps | avgGPU=${(stateRef.sumGpuMs / stateRef.renderedCount).toFixed(1)}ms | avgComp=${(stateRef.sumCompMs / stateRef.renderedCount).toFixed(1)}ms`);
       fpsFrames = 0;
       lastFpsT = now;
     }
@@ -1084,8 +1076,6 @@ function renderTick() {
 
   // Idle mode: pure 0% ML hardware-decoded Wan 2.2 9:16 portrait!
   if (!isSpeaking || !speakState) {
-    hasCurMouth = false;
-    hasPrevMouth = false;
     stageCtx.setTransform(1, 0, 0, 1, 0, 0);
     stageCtx.drawImage(vid, 0, 0, 720, 1280);
     return;
@@ -1095,11 +1085,7 @@ function renderTick() {
   if (elapsed >= speakState.duration + 0.16) {
     isSpeaking = false;
     speakState = null;
-    hasCurMouth = false;
-    hasPrevMouth = false;
     smoothJaw = 0;
-    prevJawVal = 0;
-    curJawVal = 0;
     prevMskBuf.fill(0);
     setStatus(nanoSession ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
     return;
@@ -1117,53 +1103,12 @@ function renderTick() {
     }
   }
 
-  // 1. Always draw the live hardware-decoded video frame at full 60Hz (zero head/eye freeze on slow iGPUs!)
-  const clipInfo = meta.clips[activeClipIdx];
-  const vFrame = Math.min(clipInfo.count - 1, Math.max(0, Math.round(vid.currentTime * 25.0)));
-  const gidx = clipInfo.offset + vFrame;
-  const frMeta = meta.frames[gidx];
-  const invM = frMeta.invM;
-  const geom = frMeta.geom;
-
-  stageCtx.setTransform(1, 0, 0, 1, 0, 0);
-  stageCtx.drawImage(vid, 0, 0, 720, 1280);
-
-  // 2. Warp latest mouth buffer onto live face — with smooth temporal crossfade if GPU > 38ms!
-  if (hasCurMouth) {
-    const adaptiveSmooth = emaTotMs > 38 && hasPrevMouth;
-    let t = 1.0;
-    if (adaptiveSmooth) {
-      const rawT = Math.max(0, Math.min(1, (performance.now() - lastInferDoneT) / Math.max(40, lastInferIntervalMs)));
-      t = rawT * rawT * (3 - 2 * rawT); // smoothstep ease
-    }
-    stageCtx.save();
-    stageCtx.setTransform(invM[0], invM[3], invM[1], invM[4], invM[2], invM[5]);
-    stageCtx.imageSmoothingEnabled = true;
-    stageCtx.imageSmoothingQuality = 'high';
-    if (adaptiveSmooth && t < 0.995) {
-      stageCtx.globalAlpha = 1.0;
-      stageCtx.drawImage(prevMouthCanvas, 0, 0);
-      stageCtx.globalAlpha = t;
-      stageCtx.drawImage(curMouthCanvas, 0, 0);
-      stageCtx.globalAlpha = 1.0;
-    } else {
-      stageCtx.drawImage(curMouthCanvas, 0, 0);
-    }
-    stageCtx.restore();
-
-    const dispJaw = adaptiveSmooth ? (prevJawVal + (curJawVal - prevJawVal) * t) : curJawVal;
-    applyJawDropCanvas(geom[1], geom[4], geom[5], dispJaw);
-  }
-
-  // 3. Kick off next non-blocking GPU inference (with audio lookahead on slower laptop iGPUs so mouth never lags!)
-  if (!inferInFlight) {
-    const lookaheadSec = emaTotMs > 38 ? Math.min(0.085, (emaTotMs * 0.65) / 1000.0) : 0.0;
-    const fi = Math.max(0, Math.min(speakState.numFrames - 1, Math.floor((elapsed + lookaheadSec) * 25.0)));
-    if (fi !== speakState.lastFi) {
-      speakState.lastFi = fi;
-      runMouthInference(fi, vid, speakState);
-    }
-  }
+  if (inferInFlight) return;
+  const lookaheadSec = emaTotMs > 38 ? Math.min(0.06, (emaTotMs * 0.5) / 1000.0) : 0.0;
+  const fi = Math.max(0, Math.min(speakState.numFrames - 1, Math.floor((elapsed + lookaheadSec) * 25.0)));
+  if (fi === speakState.lastFi) return;
+  speakState.lastFi = fi;
+  runMouthInference(fi, vid, speakState);
 }
 
 // Gently cycle between the 3 seamless Wan 2.2 loops every ~10 seconds
@@ -1315,7 +1260,7 @@ async function playPreparedChunk(cur, aiEl, spokenSoFar, turnT0) {
   src.buffer = cur.origBuffer;
   src.connect(audioCtx.destination);
   const startAt = audioCtx.currentTime + 0.02;
-  if (cur.isFirst) { prevMskBuf.fill(0); smoothJaw = 0; prevJawVal = 0; curJawVal = 0; hasPrevMouth = false; hasCurMouth = false; }
+  if (cur.isFirst) { prevMskBuf.fill(0); smoothJaw = 0; }
   speakState = {
     chunks: cur.chunks,
     numFrames: cur.numFrames,
@@ -1542,9 +1487,16 @@ async function boot() {
     bootSub.textContent = 'Loading 9:16 Wan 2.2 loops & oral plates (5.3 MB)…';
     meta = await (await fetch('./models/bundle/christine_meta.json')).json();
 
-    // Load 3 seamless H.264 loops in parallel
+    // Load 3 seamless H.264 loops in parallel + attach exact hardware mediaTime tracker (zero mouth wiggle!)
     await Promise.all(meta.clips.map((c, idx) => new Promise((resolve) => {
       const v = videos[idx];
+      if (typeof v.requestVideoFrameCallback === 'function') {
+        const trackFrame = (_now, md) => {
+          vidExactFrame[idx] = Math.min(c.count - 1, Math.max(0, Math.round(md.mediaTime * 25.0)));
+          v.requestVideoFrameCallback(trackFrame);
+        };
+        v.requestVideoFrameCallback(trackFrame);
+      }
       v.src = `./models/bundle/${c.file}`;
       v.addEventListener('loadeddata', () => { v.play().catch(() => {}); resolve(); }, { once: true });
       v.addEventListener('error', () => resolve(), { once: true });

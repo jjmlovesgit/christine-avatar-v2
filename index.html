@@ -951,12 +951,12 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   // Write RGBA into compImgData with tight zero-halo alpha!
   const dst = compImgData.data;
   for (let i = 0; i < N256; i++) {
-    const a = tightPaste[i] * pasteOval[i] * gain;
+    const a = isIllustrated ? (pasteOval[i] * gain) : (tightPaste[i] * pasteOval[i] * gain);
     if (a < 0.004) {
       dst[i * 4 + 3] = 0;
       continue;
     }
-    const rim = a * Math.max(0, 1.0 - lipMaskBuf[i] * 1.5) * Math.max(0, 1.0 - curMskBuf[i] * 1.5);
+    const rim = isIllustrated ? 0 : (a * Math.max(0, 1.0 - lipMaskBuf[i] * 1.5) * Math.max(0, 1.0 - curMskBuf[i] * 1.5));
     dst[i * 4 + 0] = Math.max(0, Math.min(255, Math.round(outR[i] + shR * rim)));
     dst[i * 4 + 1] = Math.max(0, Math.min(255, Math.round(outG[i] + shG * rim)));
     dst[i * 4 + 2] = Math.max(0, Math.min(255, Math.round(outB[i] + shB * rim)));

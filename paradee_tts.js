@@ -43,18 +43,30 @@ function espeakToMisaki(ipa, isBritish = false) {
   s = s.replace(/aʊ/g, 'W');
   s = s.replace(/oʊ/g, isBritish ? 'Q' : 'O');
   s = s.replace(/əʊ/g, 'Q');
-  // Long vowels & schwa-L
+  // Long vowels, rhotics & syllabic consonants (match Misaki / Kokoro-82M US/GB vocab)
   s = s.replace(/iː/g, 'i');
   s = s.replace(/uː/g, 'u');
   s = s.replace(/eː/g, 'A');
   s = s.replace(/oː/g, isBritish ? 'ɔː' : 'O');
+  s = s.replace(/l\u0329/g, 'ᵊl');
+  s = s.replace(/n\u0329/g, 'ᵊn');
+  s = s.replace(/m\u0329/g, 'ᵊm');
   s = s.replace(/əl/g, 'ᵊl');
   s = s.replace(/ᵻ/g, 'ᵻ');
   // ASCII 'g' -> IPA 'ɡ' (vocab only has U+0261)
   s = s.replace(/g/g, 'ɡ');
-  // Normalize rhotic if ASCII r crept in for US English
+  // US English Misaki conventions (Kokoro-82M / Paradee-8M training alphabet)
   if (!isBritish) {
     s = s.replace(/r/g, 'ɹ');
+    // American alveolar flap (utterly, literally, water, better) -> Misaki 'T' (token 36), NOT 'ɾ' (125)
+    s = s.replace(/ɾ/g, 'T');
+    // Paradee-8M INT8 swallows single-token 'ɚ' on -ers/-ering (shimmers -> "shims"); expand to explicit 'əɹ'
+    s = s.replace(/ɚɹ/g, 'əɹ');
+    s = s.replace(/ɚ/g, 'əɹ');
+    // US English Misaki does not use eSpeak length marks on ɑː / ɔː / ɜː
+    s = s.replace(/ɜː/g, 'ɜɹ');
+    s = s.replace(/ɑː/g, 'ɑ');
+    s = s.replace(/ɔː/g, 'ɔ');
   }
   return s;
 }
@@ -136,9 +148,9 @@ export async function initParadeeTts(onStatus) {
   initPromise = (async () => {
     onStatus?.('Loading Paradee-8M CPU TTS (8.5 MB)…');
     ort.env.wasm.wasmPaths = new URL('./vendor/ort/', import.meta.url).href;
-    // Keep Paradee strictly on WASM CPU (1-2 threads) so WebGPU stays 100% dedicated to LiteRT!
-    ort.env.wasm.numThreads = (typeof SharedArrayBuffer !== 'undefined' && navigator.hardwareConcurrency >= 4) ? 2 : 1;
-    ort.env.wasm.proxy = false;
+    // Run Paradee-8M in a dedicated background WASM Web Worker so it NEVER blocks main-thread audio/WebGPU lip-sync!
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.proxy = true;
 
     const [cfgResp, modelResp] = await Promise.all([
       fetch(new URL('./models/paradee/config.json', import.meta.url).href),

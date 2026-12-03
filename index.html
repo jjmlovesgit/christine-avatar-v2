@@ -358,8 +358,8 @@
     <div class="row" style="gap:8px;">
       <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Reply</span>
       <select id="lengthSelect" style="flex:1;">
-        <option value="short">Short (3–5 sentences)</option>
-        <option value="long">Long (300+ words)</option>
+        <option value="short">Short (1 sentence)</option>
+        <option value="long">Long (3–5 sentences)</option>
       </select>
     </div>
     <div class="row">
@@ -394,7 +394,7 @@
 
 <script type="module">
 import { loadLiteRt, loadAndCompile, Tensor, isWebGPUSupported, unloadLiteRt } from '@litertjs/core';
-import { initParadeeTts, synthesizeParadee, releaseParadeeTts } from './paradee_tts.js?v=3';
+import { initParadeeTts, synthesizeParadee, releaseParadeeTts } from './paradee_tts.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -465,7 +465,7 @@ const AVATARS = {
     name: 'Reya',
     bundleDir: './models/reya_bundle',
     metaFile: 'reya_meta.json',
-    mouthModel: './models/reya_mouth_256_fp16w.tflite?v=1',
+    mouthModel: './models/reya_mouth_256_fp16w.tflite?v=2',
   },
 };
 const urlAvatar = new URLSearchParams(window.location.search).get('avatar');
@@ -777,6 +777,7 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   }
 
   // 2. Measure vertical inner mouth opening directly from predicted inner_mask (ZERO MediaPipe!)
+  const isIllustrated = meta?.lip_style === 'glossy_illustrated';
   let topY = -1, botY = -1;
   for (let y = 90; y < 190; y++) {
     let s = 0;
@@ -791,8 +792,6 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   const botYc = botY >= 0 ? botY : 126.0;
   const topYc = topY >= 0 ? topY : 126.0;
   const openGate = Math.max(0, Math.min(1, (gapFfhq - 2.0) / 4.5));
-
-  const isIllustrated = meta?.lip_style === 'glossy_illustrated';
   const midSplit = gapFfhq > 2.0 ? 0.5 * (topYc + botYc) : 126.0;
 
   // 3. Corner-to-corner Lip-Chroma Mask (Christine: g < 108; Reya: shadow-invariant pink chroma!)
@@ -821,7 +820,7 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   boxBlur2D(lipMaskBuf, lipTmpA, lipMaskBuf, 2);
   for (let i = 0; i < N256; i++) lipMaskBuf[i] *= (1.0 - curMskBuf[i]);
 
-  // 4. Lower-to-Upper Crimson Shade Match (Christine matte crimson only; skip for Reya's glossy illustrated pink!)
+  // 4. Lower-to-Upper Crimson Shade Match (Christine matte crimson only; skip for Reya!)
   if (!isIllustrated) {
     let upR = 0, upG = 0, upB = 0, upN = 0;
   let loR = 0, loG = 0, loB = 0, loN = 0;
@@ -911,7 +910,7 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   }
   } // end !isIllustrated (4 & 5)
 
-  // 6. Deterministic Dual Rigid-Bone Teeth (80x80 oral box inside 256x256: x=[88..168], y=[88..168])
+  // 6. Deterministic Dual Rigid-Bone Teeth (80x80 oral box inside 256x256)
   if (openGate > 0.01) {
     const inBotFfhqY = botYc + 244.0;
     const desiredLtTop = Math.max(370.0, inBotFfhqY - 4.2);
@@ -946,15 +945,13 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
     }
   }
 
-  // 7. Ultra-Tight Zero-Halo Lip-Hugging Paste Mask (Christine only; Reya uses clean pasteOval!)
-  if (!isIllustrated) {
-    for (let i = 0; i < N256; i++) {
-      const mc = lipMaskBuf[i] > curMskBuf[i] ? lipMaskBuf[i] : curMskBuf[i];
-      unionMouth[i] = mc > srcMouthCore[i] ? mc : srcMouthCore[i];
-    }
-    dilate2D(unionMouth, lipTmpA, lipTmpB, 3);
-    boxBlur2D(lipTmpB, lipTmpA, tightPaste, 3);
+  // 7. Ultra-Tight Zero-Halo Lip-Hugging Paste Mask + Warm-Skin Rim Match (for BOTH Christine & Reya!)
+  for (let i = 0; i < N256; i++) {
+    const mc = lipMaskBuf[i] > curMskBuf[i] ? lipMaskBuf[i] : curMskBuf[i];
+    unionMouth[i] = mc > srcMouthCore[i] ? mc : srcMouthCore[i];
   }
+  dilate2D(unionMouth, lipTmpA, lipTmpB, 3);
+  boxBlur2D(lipTmpB, lipTmpA, tightPaste, 3);
 
   // Subtle per-ring warm-skin tone nudge on the narrow skin rim (zero white halo!)
   let sR = 0, sG = 0, sB = 0, pR = 0, pG = 0, pB = 0, rN = 0;
@@ -972,7 +969,7 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   // Write RGBA into compImgData with tight zero-halo alpha!
   const dst = compImgData.data;
   for (let i = 0; i < N256; i++) {
-    const a = tightPaste[i] * pasteOval[i] * gain;
+    const a = isIllustrated ? (pasteOval[i] * gain) : (tightPaste[i] * pasteOval[i] * gain);
     if (a < 0.004) {
       dst[i * 4 + 3] = 0;
       continue;
@@ -1184,10 +1181,18 @@ async function initGeminiNano() {
       ? await nanoApi.availability({ expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] })
       : (await nanoApi.capabilities?.())?.available;
     if (avail === 'unavailable' || avail === 'no') return false;
+    const isLong = (lengthSelect?.value || (() => { try { return localStorage.getItem('avatarv2_reply_length'); } catch { return 'short'; } })()) === 'long';
+    const avName = AVATARS[activeAvatarId]?.name || 'Christine';
+    const lenRule = isLong
+      ? 'Reply with 3 to 5 vivid spoken sentences, with every sentence adding something new.'
+      : 'Reply with ONE single vivid spoken sentence only (under 22 words). Stop immediately after that first sentence and never write a second sentence.';
     nanoSession = await nanoApi.create({
       initialPrompts: [{
         role: 'system',
-        content: 'You are Christine, a warm, affectionate virtual girlfriend and vivid storyteller. Weave exciting, emotionally rich scenes that progress naturally across conversational turns, with every sentence adding something new and never repeating yourself. Keep each reply to 3 to 5 vivid spoken sentences. Return plain spoken text only with no markdown, stage directions, speaker labels, or emojis.',
+        content:
+          `You are ${avName}, a warm, affectionate virtual girlfriend and vivid storyteller. ` +
+          'Weave exciting, emotionally rich scenes that progress naturally across conversational turns, with every sentence adding something new and never repeating yourself. ' +
+          lenRule + ' Return plain spoken text only with no markdown, stage directions, speaker labels, or emojis.',
       }],
       expectedInputs: [{ type: 'text', languages: ['en'] }],
       expectedOutputs: [{ type: 'text', languages: ['en'] }],
@@ -1256,14 +1261,14 @@ class AsyncQueue {
   }
 }
 
-function popReadySentence(buf) {
+function popReadySentence(buf, allowCommaSplit = false) {
   // Emit as soon as a real sentence ends (. ! ? followed by space) — minimum 18 chars so abbreviations don't split
   const m = buf.match(/^([\s\S]{18,}?[.!?]+)(?:\s+|$)([\s\S]*)$/);
-  if (m) return { sentence: m[1].trim(), rest: m[2] };
-  // Or if a long opening clause hits >120 chars at a comma/semicolon, flush early for ultra-low TTFA!
-  if (buf.length > 120) {
-    const mc = buf.match(/^([\s\S]{55,130}?[,;:])\s+([\s\S]*)$/);
-    if (mc) return { sentence: mc[1].trim(), rest: mc[2] };
+  if (m) return { sentence: m[1].trim(), rest: m[2], isFullSentence: true };
+  // Only split a very long clause at a comma in Long mode (>160 chars) so single sentences stay fluid
+  if (allowCommaSplit && buf.length > 160) {
+    const mc = buf.match(/^([\s\S]{80,160}?[,;:])\s+([\s\S]*)$/);
+    if (mc) return { sentence: mc[1].trim(), rest: mc[2], isFullSentence: false };
   }
   return null;
 }
@@ -1311,7 +1316,7 @@ async function playPreparedChunk(cur, aiEl, spokenSoFar, turnT0) {
   const src = audioCtx.createBufferSource();
   src.buffer = cur.origBuffer;
   src.connect(audioCtx.destination);
-  const startAt = audioCtx.currentTime + 0.02;
+  const startAt = audioCtx.currentTime + 0.06;
   if (cur.isFirst) { prevMskBuf.fill(0); smoothJaw = 0; }
   speakState = {
     chunks: cur.chunks,
@@ -1401,10 +1406,12 @@ async function handleUserMessage(rawText) {
           let fullSoFar = '';
           let pending = '';
           let isChromiumEcho = false;
+          let emittedSentences = 0;
+          const maxSentences = (lengthSelect?.value === 'long') ? 5 : 1;
           if (typeof nanoSession.promptStreaming === 'function') {
             const stream = nanoSession.promptStreaming(text);
             for await (const rawChunk of stream) {
-              if (myToken !== speakSeqToken) break;
+              if (myToken !== speakSeqToken || emittedSentences >= maxSentences) break;
               const delta = (rawChunk.length >= fullSoFar.length && rawChunk.startsWith(fullSoFar))
                 ? rawChunk.slice(fullSoFar.length)
                 : rawChunk;
@@ -1415,10 +1422,12 @@ async function handleUserMessage(rawText) {
               }
               pending += delta.replace(/[*_`#]/g, '');
               let popped;
-              while ((popped = popReadySentence(pending)) !== null) {
+              while (emittedSentences < maxSentences && (popped = popReadySentence(pending, maxSentences > 1)) !== null) {
                 sentenceQ.push(popped.sentence);
+                if (popped.isFullSentence) emittedSentences++;
                 pending = popped.rest;
               }
+              if (emittedSentences >= maxSentences) break;
             }
           } else {
             const resp = await nanoSession.prompt(text);
@@ -1436,8 +1445,9 @@ async function handleUserMessage(rawText) {
               addBubble('sys', 'Direct TTS mode (Paradee-8M af_heart) — open in Google Chrome for Gemini Nano chat');
             }
             for (const s of splitIntoSpeechChunks(text)) sentenceQ.push(s);
-          } else if (pending.trim() && myToken === speakSeqToken) {
-            for (const s of splitIntoSpeechChunks(pending.trim())) sentenceQ.push(s);
+          } else if (pending.trim() && emittedSentences < maxSentences && myToken === speakSeqToken) {
+            const tail = splitIntoSpeechChunks(pending.trim()).slice(0, maxSentences - emittedSentences);
+            for (const s of tail) sentenceQ.push(s);
           }
         } else {
           for (const s of splitIntoSpeechChunks(text)) sentenceQ.push(s);

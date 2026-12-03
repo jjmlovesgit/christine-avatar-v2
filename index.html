@@ -38,24 +38,20 @@
     justify-content: center;
   }
 
-  /* 9:16 Full-Bleed Portrait Stage — THE AVATAR IS THE UI */
+  /* 9:16 Full-Bleed Portrait Stage — scales smoothly down to any window size keeping exact 9:16! */
   .stage-shell {
     position: relative;
-    height: min(96vh, 100dvh, calc(100vw * 16 / 9));
+    container-type: inline-size;
+    width: calc(min(96vw, calc(96dvh * 9 / 16)) * var(--stage-scale, 1));
+    height: calc(min(96dvh, calc(96vw * 16 / 9)) * var(--stage-scale, 1));
+    min-width: 180px;
+    min-height: 320px;
     aspect-ratio: 9 / 16;
-    max-width: 100vw;
-    border-radius: 26px;
+    border-radius: clamp(12px, 5cqw, 26px);
     overflow: hidden;
     background: #0b0d14;
     box-shadow: 0 28px 90px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  }
-  @media (max-width: 560px) {
-    .stage-shell {
-      height: 100dvh;
-      width: 100vw;
-      border-radius: 0;
-      box-shadow: none;
-    }
+    transition: width 0.12s ease, height 0.12s ease;
   }
 
   canvas#stage {
@@ -63,9 +59,19 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
     display: block;
     background: #0b0d14;
+  }
+
+  @container (max-width: 340px) {
+    .top-bar { top: 8px; left: 8px; right: 8px; gap: 4px; }
+    .pill, .voice-btn { padding: 4px 8px; font-size: 10px; }
+    .input-bar { left: 8px; right: 8px; bottom: 8px; padding: 4px 5px 4px 10px; }
+    .input-bar input { font-size: 12px; }
+    .action-btn { width: 32px; height: 32px; }
+    .chat-overlay { left: 8px; right: 8px; bottom: 52px; }
+    .bubble { font-size: 11.5px; padding: 6px 9px; }
   }
 
   /* Subtle dark bottom vignette so translucent lower-third chat & input stay crisp */
@@ -341,6 +347,10 @@
       <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Speed <strong id="speedVal" style="color:var(--text);">0.85×</strong></span>
       <input id="speedRange" type="range" min="0.65" max="1.15" step="0.05" value="0.85" style="flex:1; accent-color:var(--accent); cursor:pointer;" />
     </div>
+    <div class="row" style="gap:8px;">
+      <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Size <strong id="sizeVal" style="color:var(--text);">100%</strong></span>
+      <input id="sizeRange" type="range" min="40" max="100" step="5" value="100" style="flex:1; accent-color:var(--accent); cursor:pointer;" />
+    </div>
     <div class="row">
       <button id="btnTestSpeak">Test Voice</button>
       <button id="btnClearChat">Clear Chat</button>
@@ -393,6 +403,8 @@ const voicePopover = $('voicePopover');
 const voiceSelect = $('voiceSelect');
 const speedRange = $('speedRange');
 const speedVal = $('speedVal');
+const sizeRange = $('sizeRange');
+const sizeVal = $('sizeVal');
 const metaLatency = $('metaLatency');
 
 // Offscreen 256x256 canonical canvases (zero GC allocation per frame!)
@@ -1510,6 +1522,20 @@ async function boot() {
         const v = Number(speedRange.value).toFixed(2);
         speedVal.textContent = `${v}×`;
         try { localStorage.setItem('avatarv2_paradee_speed', v); } catch {}
+      };
+    }
+    const applyStageSize = (pct) => {
+      const clamped = Math.max(40, Math.min(100, Number(pct) || 100));
+      document.documentElement.style.setProperty('--stage-scale', String(clamped / 100));
+      if (sizeRange) sizeRange.value = String(clamped);
+      if (sizeVal) sizeVal.textContent = `${clamped}%`;
+    };
+    const savedSize = (() => { try { return localStorage.getItem('avatarv2_stage_size'); } catch { return null; } })();
+    if (savedSize) applyStageSize(savedSize);
+    if (sizeRange) {
+      sizeRange.oninput = () => {
+        applyStageSize(sizeRange.value);
+        try { localStorage.setItem('avatarv2_stage_size', sizeRange.value); } catch {}
       };
     }
 

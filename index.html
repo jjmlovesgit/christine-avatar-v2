@@ -799,8 +799,12 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
   boxBlur2D(lipMaskBuf, lipTmpA, lipMaskBuf, 2);
   for (let i = 0; i < N256; i++) lipMaskBuf[i] *= (1.0 - curMskBuf[i]);
 
-  // 4. Lower-to-Upper Crimson Shade Match (locks lower lip crimson chroma to upper lip!)
-  let upR = 0, upG = 0, upB = 0, upN = 0;
+  const isIllustrated = meta?.lip_style === 'glossy_illustrated';
+  const midSplit = gapFfhq > 2.0 ? 0.5 * (topYc + botYc) : 126.0;
+
+  // 4. Lower-to-Upper Crimson Shade Match (Christine matte crimson only; skip for Reya's glossy illustrated pink!)
+  if (!isIllustrated) {
+    let upR = 0, upG = 0, upB = 0, upN = 0;
   let loR = 0, loG = 0, loB = 0, loN = 0;
   for (let y = 92; y < 174; y++) {
     const row = y * 256;
@@ -858,33 +862,35 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
     hpSrcB[i] = (blurTmpB[i] - hpSrcB[i]) * gCore;
   }
   erode2D(lipMaskBuf, lipTmpA, lipTmpB, 2); // lip interior mask
-  const midSplit = gapFfhq > 2.0 ? 0.5 * (topYc + botYc) : 126.0;
   const dyLower = Math.max(0, Math.min(32, Math.round(botYc - 126.0)));
-  for (let y = 92; y < 176; y++) {
-    const upW = Math.max(0, Math.min(1, (midSplit + 1.0 - y) / 5.0));
-    const loW = Math.max(0, Math.min(1, (y - (midSplit - 1.0)) / 5.0));
-    const syLo = y - dyLower;
-    const row = y * 256;
-    const rowLo = syLo >= 0 ? syLo * 256 : -1;
-    for (let x = 74; x < 182; x++) {
-      const i = row + x;
-      const li = lipTmpB[i];
-      if (li > 0.01) {
-        let dR = upW * 0.95 * hpSrcR[i];
-        let dG = upW * 0.95 * hpSrcG[i];
-        let dB = upW * 0.95 * hpSrcB[i];
-        if (rowLo >= 0 && loW > 0) {
-          const j = rowLo + x;
-          dR += loW * 1.10 * hpSrcR[j];
-          dG += loW * 1.10 * hpSrcG[j];
-          dB += loW * 1.10 * hpSrcB[j];
+  if (!isIllustrated) {
+    for (let y = 92; y < 176; y++) {
+      const upW = Math.max(0, Math.min(1, (midSplit + 1.0 - y) / 5.0));
+      const loW = Math.max(0, Math.min(1, (y - (midSplit - 1.0)) / 5.0));
+      const syLo = y - dyLower;
+      const row = y * 256;
+      const rowLo = syLo >= 0 ? syLo * 256 : -1;
+      for (let x = 74; x < 182; x++) {
+        const i = row + x;
+        const li = lipTmpB[i];
+        if (li > 0.01) {
+          let dR = upW * 0.95 * hpSrcR[i];
+          let dG = upW * 0.95 * hpSrcG[i];
+          let dB = upW * 0.95 * hpSrcB[i];
+          if (rowLo >= 0 && loW > 0) {
+            const j = rowLo + x;
+            dR += loW * 1.10 * hpSrcR[j];
+            dG += loW * 1.10 * hpSrcG[j];
+            dB += loW * 1.10 * hpSrcB[j];
+          }
+          outR[i] = Math.max(0, Math.min(255, outR[i] + dR * li));
+          outG[i] = Math.max(0, Math.min(255, outG[i] + dG * li));
+          outB[i] = Math.max(0, Math.min(255, outB[i] + dB * li));
         }
-        outR[i] = Math.max(0, Math.min(255, outR[i] + dR * li));
-        outG[i] = Math.max(0, Math.min(255, outG[i] + dG * li));
-        outB[i] = Math.max(0, Math.min(255, outB[i] + dB * li));
       }
     }
   }
+  } // end !isIllustrated (4 & 5)
 
   // 6. Deterministic Dual Rigid-Bone Teeth (80x80 oral box inside 256x256: x=[88..168], y=[88..168])
   if (openGate > 0.01) {

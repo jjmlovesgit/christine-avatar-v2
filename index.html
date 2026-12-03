@@ -1,9 +1,10 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>Christine â€” Avatar v2 (LiteRT WebGPU + Gemini Nano)</title>
+<title>Christine — Avatar v2 (LiteRT WebGPU + Gemini Nano)</title>
+<script src="./coi-serviceworker.js"></script>
 <script type="importmap">
 {
   "imports": {
@@ -37,7 +38,7 @@
     justify-content: center;
   }
 
-  /* 9:16 Full-Bleed Portrait Stage â€” THE AVATAR IS THE UI */
+  /* 9:16 Full-Bleed Portrait Stage — THE AVATAR IS THE UI */
   .stage-shell {
     position: relative;
     height: min(96vh, 100dvh, calc(100vw * 16 / 9));
@@ -324,18 +325,18 @@
   <div class="top-bar">
     <div class="pill">
       <span id="statusDot" class="dot"></span>
-      <span id="statusText">Loading 29.7 MBâ€¦</span>
+      <span id="statusText">Loading 38.2 MB…</span>
     </div>
-    <button id="voiceToggleBtn" class="voice-btn" title="Voice & Telemetry">ðŸ”Š <span id="fpsChip">25 fps</span></button>
+    <button id="voiceToggleBtn" class="voice-btn" title="Voice & Telemetry">🔊 <span id="fpsChip">25 fps</span></button>
   </div>
 
   <!-- Optional Tiny Voice / Telemetry Popover -->
   <div id="voicePopover" class="voice-popover">
     <div class="row">
       <strong style="font-size:12px;">Paradee-8M Voice (In-Browser)</strong>
-      <span id="metaLatency" style="font-size:10.5px; color:var(--muted);">â€”</span>
+      <span id="metaLatency" style="font-size:10.5px; color:var(--muted);">—</span>
     </div>
-    <select id="voiceSelect"><option>Loading Paradee-8Mâ€¦</option></select>
+    <select id="voiceSelect"><option>Loading Paradee-8M…</option></select>
     <div class="row">
       <button id="btnTestSpeak">Test Voice</button>
       <button id="btnClearChat">Clear Chat</button>
@@ -347,7 +348,7 @@
 
   <!-- Bottom Floating Text + Dual Mic/Send Bar -->
   <div class="input-bar">
-    <input id="msgInput" type="text" placeholder="Message Christineâ€¦" autocomplete="off" />
+    <input id="msgInput" type="text" placeholder="Message Christine…" autocomplete="off" />
     <button id="actionBtn" class="action-btn" title="Tap to speak or send" disabled>
       <!-- Mic icon by default; swaps to Send arrow while typing -->
       <svg id="iconMic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -361,8 +362,8 @@
   </div>
 
   <div id="bootVeil" class="boot-veil">
-    <div class="boot-title">Christine Â· Avatar v2</div>
-    <div id="bootSub" class="boot-sub">Compiling LiteRT WebGPU (8.9 MB Mouth + 15.7 MB Whisper) &amp; Paradee-8M CPU TTS (8.5 MB)â€¦</div>
+    <div class="boot-title">Christine · Avatar v2</div>
+    <div id="bootSub" class="boot-sub">Compiling LiteRT WebGPU (8.9 MB Mouth + 15.7 MB Whisper) &amp; Paradee-8M CPU TTS (8.5 MB)…</div>
   </div>
 </div>
 
@@ -968,7 +969,7 @@ async function renderTick() {
     speakState = null;
     smoothJaw = 0;
     prevMskBuf.fill(0);
-    setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+    setStatus(nanoSession ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
     return;
   }
 
@@ -1054,7 +1055,7 @@ async function renderTick() {
     speakState.sumCompMs = (speakState.sumCompMs || 0) + compMs;
     speakState.renderedCount = (speakState.renderedCount || 0) + 1;
     const avgTot = (speakState.sumGpuMs + speakState.sumCompMs) / speakState.renderedCount;
-    fpsChip.textContent = `${Math.min(25, Math.round(1000 / Math.max(1, avgTot)))} fps Â· ${avgTot.toFixed(0)}ms`;
+    fpsChip.textContent = `${Math.min(25, Math.round(1000 / Math.max(1, avgTot)))} fps · ${avgTot.toFixed(0)}ms`;
     const now = performance.now();
     if (now - lastFpsT >= 1000) {
       console.log(`[AvatarV2] speaking: ${fpsFrames} rendered/s | avgGPU=${(speakState.sumGpuMs / speakState.renderedCount).toFixed(1)}ms | avgComp=${(speakState.sumCompMs / speakState.renderedCount).toFixed(1)}ms`);
@@ -1162,7 +1163,7 @@ class AsyncQueue {
 }
 
 function popReadySentence(buf) {
-  // Emit as soon as a real sentence ends (. ! ? followed by space) â€” minimum 18 chars so abbreviations don't split
+  // Emit as soon as a real sentence ends (. ! ? followed by space) — minimum 18 chars so abbreviations don't split
   const m = buf.match(/^([\s\S]{18,}?[.!?]+)(?:\s+|$)([\s\S]*)$/);
   if (m) return { sentence: m[1].trim(), rest: m[2] };
   // Or if a long opening clause hits >120 chars at a comma/semicolon, flush early for ultra-low TTFA!
@@ -1201,16 +1202,16 @@ function stopActiveSpeech() {
   isSpeaking = false;
   speakState = null;
   isBusy = false;
-  setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+  setStatus(nanoSession ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
 }
 
 async function playPreparedChunk(cur, aiEl, spokenSoFar, turnT0) {
   const words = cur.text.split(/\s+/).filter(Boolean);
   if (cur.isFirst && turnT0) {
     const ttfaMs = performance.now() - turnT0;
-    metaLatency.textContent = `TTFA ${(ttfaMs / 1000).toFixed(2)}s Â· Paradee ${cur.ttsMs.toFixed(0)}ms Â· Whisper ${cur.wMs.toFixed(0)}ms`;
+    metaLatency.textContent = `TTFA ${(ttfaMs / 1000).toFixed(2)}s · Paradee ${cur.ttsMs.toFixed(0)}ms · Whisper ${cur.wMs.toFixed(0)}ms`;
   } else {
-    metaLatency.textContent = `Paradee ${cur.ttsMs.toFixed(0)}ms Â· Whisper ${cur.wMs.toFixed(0)}ms`;
+    metaLatency.textContent = `Paradee ${cur.ttsMs.toFixed(0)}ms · Whisper ${cur.wMs.toFixed(0)}ms`;
   }
   const src = audioCtx.createBufferSource();
   src.buffer = cur.origBuffer;
@@ -1229,7 +1230,7 @@ async function playPreparedChunk(cur, aiEl, spokenSoFar, turnT0) {
     lastShownWords: 0,
   };
   isSpeaking = true;
-  setStatus('Speaking Â· WebGPU', 'speak');
+  setStatus('Speaking · WebGPU', 'speak');
   src.start(startAt);
   activeSource = src;
   await new Promise((resolve) => { src.onended = resolve; });
@@ -1249,7 +1250,7 @@ async function speakReply(text, aiEl = null) {
   isBusy = true;
   if (activeSource) { try { activeSource.stop(); } catch {} activeSource = null; }
   const parts = splitIntoSpeechChunks(text);
-  setStatus('Paradee-8M synthesizingâ€¦', 'speak');
+  setStatus('Paradee-8M synthesizing…', 'speak');
   let spokenSoFar = '';
   try {
     let nextPromise = prepWebChunk(parts[0], true);
@@ -1262,13 +1263,13 @@ async function speakReply(text, aiEl = null) {
     }
   } catch (e) {
     addBubble('sys', `Speech error: ${e.message}`);
-    setStatus('Ready Â· 38.2 MB', 'ready');
+    setStatus('Ready · 38.2 MB', 'ready');
   } finally {
     if (myToken === speakSeqToken) {
       isSpeaking = false;
       speakState = null;
       isBusy = false;
-      setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+      setStatus(nanoSession ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
     }
   }
 }
@@ -1289,8 +1290,8 @@ async function handleUserMessage(rawText) {
   addBubble('user', text);
 
   isBusy = true;
-  setStatus(nanoSession ? 'Gemini Nano streamingâ€¦' : 'Paradee-8M synthesizingâ€¦', 'speak');
-  const aiEl = addBubble('ai', 'â€¦');
+  setStatus(nanoSession ? 'Gemini Nano streaming…' : 'Paradee-8M synthesizing…', 'speak');
+  const aiEl = addBubble('ai', '…');
 
   const sentenceQ = new AsyncQueue();
   const preparedQ = new AsyncQueue();
@@ -1337,7 +1338,7 @@ async function handleUserMessage(rawText) {
             nanoSession = null;
             if (!chromiumStubWarned) {
               chromiumStubWarned = true;
-              addBubble('sys', 'Direct TTS mode (Paradee-8M af_heart) â€” open in Google Chrome for Gemini Nano chat');
+              addBubble('sys', 'Direct TTS mode (Paradee-8M af_heart) — open in Google Chrome for Gemini Nano chat');
             }
             for (const s of splitIntoSpeechChunks(text)) sentenceQ.push(s);
           } else if (pending.trim() && myToken === speakSeqToken) {
@@ -1380,13 +1381,13 @@ async function handleUserMessage(rawText) {
     await Promise.all([llmTask, prepTask]);
   } catch (e) {
     aiEl.textContent = `Oops: ${e.message}`;
-    setStatus('Ready Â· 38.2 MB', 'ready');
+    setStatus('Ready · 38.2 MB', 'ready');
   } finally {
     if (myToken === speakSeqToken) {
       isSpeaking = false;
       speakState = null;
       isBusy = false;
-      setStatus(nanoSession ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+      setStatus(nanoSession ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
     }
   }
 }
@@ -1403,7 +1404,7 @@ function toggleMic() {
   recognition.onstart = () => {
     isListening = true;
     actionBtn.classList.add('listening');
-    setStatus('Listeningâ€¦', 'speak');
+    setStatus('Listening…', 'speak');
   };
   recognition.onresult = (e) => {
     const transcript = Array.from(e.results).map(r => r[0].transcript).join('');
@@ -1416,7 +1417,7 @@ function toggleMic() {
   recognition.onend = () => {
     isListening = false;
     actionBtn.classList.remove('listening');
-    if (!isSpeaking && !isBusy) setStatus(nanoSession ? 'Gemini Nano Â· 29.7 MB' : 'Ready Â· 29.7 MB', 'ready');
+    if (!isSpeaking && !isBusy) setStatus(nanoSession ? 'Gemini Nano · 29.7 MB' : 'Ready · 29.7 MB', 'ready');
   };
   recognition.onerror = () => {
     isListening = false;
@@ -1440,7 +1441,7 @@ async function boot() {
   try {
     if (!await isWebGPUSupported()) throw new Error('WebGPU not supported in this browser.');
 
-    bootSub.textContent = 'Loading 9:16 Wan 2.2 loops & oral plates (5.3 MB)â€¦';
+    bootSub.textContent = 'Loading 9:16 Wan 2.2 loops & oral plates (5.3 MB)…';
     meta = await (await fetch('./models/bundle/christine_meta.json')).json();
 
     // Load 3 seamless H.264 loops in parallel
@@ -1461,8 +1462,8 @@ async function boot() {
       fetchF32('./models/bundle/paste_oval_256x256.bin'),
     ]);
 
-    bootSub.textContent = 'Compiling LiteRT WebGPU (24.6 MB) & Paradee-8M CPU TTS (8.5 MB)â€¦';
-    await loadLiteRt('./vendor/litert/wasm/', { jspi: true });
+    bootSub.textContent = 'Compiling LiteRT WebGPU (24.6 MB) & Paradee-8M CPU TTS (8.5 MB)…';
+    await loadLiteRt(new URL('./vendor/litert/wasm/', window.location.href).href, { jspi: true });
 
     const [wBytes, mBytes, paradeeInfo, nanoOk] = await Promise.all([
       fetch('./models/whisper_tiny_enc_fp16w.tflite?v=2').then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
@@ -1475,7 +1476,7 @@ async function boot() {
 
     const voices = paradeeInfo.voices || ['af_heart', 'bf_isabella', 'am_puck', 'bm_fable'];
     const labels = {
-      af_heart: 'af_heart (US Female Â· Christine)',
+      af_heart: 'af_heart (US Female · Christine)',
       bf_isabella: 'bf_isabella (UK Female)',
       am_puck: 'am_puck (US Male)',
       bm_fable: 'bm_fable (UK Male)',
@@ -1495,10 +1496,10 @@ async function boot() {
 
     actionBtn.disabled = false;
     bootVeil.classList.add('hidden');
-    setStatus(nanoOk ? 'Gemini Nano Â· 38.2 MB' : 'WebGPU + Paradee Â· 38.2 MB', 'ready');
+    setStatus(nanoOk ? 'Gemini Nano · 38.2 MB' : 'WebGPU + Paradee · 38.2 MB', 'ready');
     addBubble('sys', nanoOk
       ? '100% in-browser: Gemini Nano + Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB)'
-      : '100% in-browser: Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB) â€” type anything to speak!');
+      : '100% in-browser: Paradee-8M (af_heart) + LiteRT WebGPU (38.2 MB) — type anything to speak!');
     requestAnimationFrame(renderTick);
   } catch (e) {
     bootSub.textContent = `Boot failed: ${e.message}`;
@@ -1514,4 +1515,3 @@ boot();
 </script>
 </body>
 </html>
-

@@ -1,5 +1,5 @@
-﻿// Paradee-8M (af_heart / bf_isabella / am_puck / bm_fable) 100% In-Browser CPU TTS Engine
-// Zero server, zero SAPI, zero GPU contention â€” runs on WASM CPU threads while LiteRT owns WebGPU!
+// Paradee-8M (af_heart / bf_isabella / am_puck / bm_fable) 100% In-Browser CPU TTS Engine
+// Zero server, zero SAPI, zero GPU contention — runs on WASM CPU threads while LiteRT owns WebGPU!
 // Model: paradee_int8.onnx (8.46 MB, Apache-2.0, distilled from Kokoro-82M) -> 24 kHz Float32 PCM.
 
 import * as ort from 'onnxruntime-web';
@@ -18,7 +18,7 @@ function normalizeText(raw) {
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/\u2014|\u2013/g, ', ')
-    .replace(/\.{3,}/g, 'â€¦')
+    .replace(/\.{3,}/g, '…')
     .replace(/[^\S\r\n]+/g, ' ')
     .replace(/\s*\n+\s*/g, '. ')
     .trim();
@@ -30,31 +30,31 @@ function espeakToMisaki(ipa, isBritish = false) {
   // Strip tie-bars & non-vocab combining marks
   s = s.replace(/[\u0361\u035C\u200D\uFE0F]/g, '');
   // Affricates & multi-character clusters (order matters!)
-  s = s.replace(/kÍ¡?p/g, 'k');
-  s = s.replace(/[É¡g]Í¡?b/g, 'É¡');
-  s = s.replace(/tÊƒ/g, 'Ê§');
-  s = s.replace(/dÊ’/g, 'Ê¤');
-  s = s.replace(/ts/g, 'Ê¦');
-  s = s.replace(/dz/g, 'Ê£');
+  s = s.replace(/k͡?p/g, 'k');
+  s = s.replace(/[ɡg]͡?b/g, 'ɡ');
+  s = s.replace(/tʃ/g, 'ʧ');
+  s = s.replace(/dʒ/g, 'ʤ');
+  s = s.replace(/ts/g, 'ʦ');
+  s = s.replace(/dz/g, 'ʣ');
   // Diphthongs & r-colored vowels -> Misaki single-char symbols
-  s = s.replace(/aÉª/g, 'I');
-  s = s.replace(/eÉª/g, 'A');
-  s = s.replace(/É”Éª/g, 'Y');
-  s = s.replace(/aÊŠ/g, 'W');
-  s = s.replace(/oÊŠ/g, isBritish ? 'Q' : 'O');
-  s = s.replace(/É™ÊŠ/g, 'Q');
+  s = s.replace(/aɪ/g, 'I');
+  s = s.replace(/eɪ/g, 'A');
+  s = s.replace(/ɔɪ/g, 'Y');
+  s = s.replace(/aʊ/g, 'W');
+  s = s.replace(/oʊ/g, isBritish ? 'Q' : 'O');
+  s = s.replace(/əʊ/g, 'Q');
   // Long vowels & schwa-L
-  s = s.replace(/iË/g, 'i');
-  s = s.replace(/uË/g, 'u');
-  s = s.replace(/eË/g, 'A');
-  s = s.replace(/oË/g, isBritish ? 'É”Ë' : 'O');
-  s = s.replace(/É™l/g, 'áµŠl');
-  s = s.replace(/áµ»/g, 'áµ»');
-  // ASCII 'g' -> IPA 'É¡' (vocab only has U+0261)
-  s = s.replace(/g/g, 'É¡');
+  s = s.replace(/iː/g, 'i');
+  s = s.replace(/uː/g, 'u');
+  s = s.replace(/eː/g, 'A');
+  s = s.replace(/oː/g, isBritish ? 'ɔː' : 'O');
+  s = s.replace(/əl/g, 'ᵊl');
+  s = s.replace(/ᵻ/g, 'ᵻ');
+  // ASCII 'g' -> IPA 'ɡ' (vocab only has U+0261)
+  s = s.replace(/g/g, 'ɡ');
   // Normalize rhotic if ASCII r crept in for US English
   if (!isBritish) {
-    s = s.replace(/r/g, 'É¹');
+    s = s.replace(/r/g, 'ɹ');
   }
   return s;
 }
@@ -65,12 +65,12 @@ async function textToPhonemes(text, isBritish = false) {
   if (!norm) return '';
   const lang = isBritish ? 'en-gb' : 'en-us';
   // Split into alternating [text, punct, text, punct, ...]
-  const parts = norm.split(/([,.;:!?â€¦]+)/);
+  const parts = norm.split(/([,.;:!?…]+)/);
   const out = [];
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (!part) continue;
-    if (/^[,.;:!?â€¦]+$/.test(part)) {
+    if (/^[,.;:!?…]+$/.test(part)) {
       out.push(part);
     } else {
       const trimmed = part.trim();
@@ -84,7 +84,7 @@ async function textToPhonemes(text, isBritish = false) {
       }
     }
   }
-  return out.join('').replace(/\s+([,.;:!?â€¦])/g, '$1').replace(/\s+/g, ' ').trim();
+  return out.join('').replace(/\s+([,.;:!?…])/g, '$1').replace(/\s+/g, ' ').trim();
 }
 
 function phonemesToIds(phonemes) {
@@ -134,15 +134,15 @@ export async function initParadeeTts(onStatus) {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    onStatus?.('Loading Paradee-8M CPU TTS (8.5 MB)â€¦');
-    ort.env.wasm.wasmPaths = './vendor/ort/';
+    onStatus?.('Loading Paradee-8M CPU TTS (8.5 MB)…');
+    ort.env.wasm.wasmPaths = new URL('./vendor/ort/', import.meta.url).href;
     // Keep Paradee strictly on WASM CPU (1-2 threads) so WebGPU stays 100% dedicated to LiteRT!
     ort.env.wasm.numThreads = (typeof SharedArrayBuffer !== 'undefined' && navigator.hardwareConcurrency >= 4) ? 2 : 1;
     ort.env.wasm.proxy = false;
 
     const [cfgResp, modelResp] = await Promise.all([
-      fetch('./models/paradee/config.json'),
-      fetch('./models/paradee/paradee_int8.onnx'),
+      fetch(new URL('./models/paradee/config.json', import.meta.url).href),
+      fetch(new URL('./models/paradee/paradee_int8.onnx', import.meta.url).href),
     ]);
     if (!cfgResp.ok) throw new Error(`Failed to load Paradee config.json (${cfgResp.status})`);
     if (!modelResp.ok) throw new Error(`Failed to load paradee_int8.onnx (${modelResp.status})`);
@@ -213,4 +213,3 @@ export function releaseParadeeTts() {
   session = null;
   initPromise = null;
 }
-

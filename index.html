@@ -938,14 +938,15 @@ function buildFrozenComposite256(srcPx, mouthRgba, gidx, gain) {
     }
   }
 
-  // 7. Ultra-Tight Zero-Halo Lip-Hugging Paste Mask (ZERO white chin halo!)
-  for (let i = 0; i < N256; i++) {
-    const mc = lipMaskBuf[i] > curMskBuf[i] ? lipMaskBuf[i] : curMskBuf[i];
-    unionMouth[i] = mc > srcMouthCore[i] ? mc : srcMouthCore[i];
+  // 7. Ultra-Tight Zero-Halo Lip-Hugging Paste Mask (Christine only; Reya uses clean pasteOval!)
+  if (!isIllustrated) {
+    for (let i = 0; i < N256; i++) {
+      const mc = lipMaskBuf[i] > curMskBuf[i] ? lipMaskBuf[i] : curMskBuf[i];
+      unionMouth[i] = mc > srcMouthCore[i] ? mc : srcMouthCore[i];
+    }
+    dilate2D(unionMouth, lipTmpA, lipTmpB, 3);
+    boxBlur2D(lipTmpB, lipTmpA, tightPaste, 3);
   }
-  const tightRad = isIllustrated ? 1 : 3;
-  dilate2D(unionMouth, lipTmpA, lipTmpB, tightRad);
-  boxBlur2D(lipTmpB, lipTmpA, tightPaste, tightRad);
 
   // Subtle per-ring warm-skin tone nudge on the narrow skin rim (zero white halo!)
   let sR = 0, sG = 0, sB = 0, pR = 0, pG = 0, pB = 0, rN = 0;

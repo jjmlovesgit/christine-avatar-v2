@@ -355,6 +355,13 @@
       <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Size <strong id="sizeVal" style="color:var(--text);">100%</strong></span>
       <input id="sizeRange" type="range" min="40" max="100" step="5" value="100" style="flex:1; accent-color:var(--accent); cursor:pointer;" />
     </div>
+    <div class="row" style="gap:8px;">
+      <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Reply</span>
+      <select id="lengthSelect" style="flex:1;">
+        <option value="short">Short (3–5 sentences)</option>
+        <option value="long">Long (300+ words)</option>
+      </select>
+    </div>
     <div class="row">
       <button id="btnTestSpeak">Test Voice</button>
       <button id="btnClearChat">Clear Chat</button>
@@ -410,6 +417,7 @@ const speedRange = $('speedRange');
 const speedVal = $('speedVal');
 const sizeRange = $('sizeRange');
 const sizeVal = $('sizeVal');
+const lengthSelect = $('lengthSelect');
 const metaLatency = $('metaLatency');
 
 // Offscreen 256x256 canonical canvases (zero GC allocation per frame!)
@@ -1626,6 +1634,18 @@ async function boot() {
       sizeRange.oninput = () => {
         applyStageSize(sizeRange.value);
         try { localStorage.setItem('avatarv2_stage_size', sizeRange.value); } catch {}
+      };
+    }
+    const savedLen = (() => { try { return localStorage.getItem('avatarv2_reply_length'); } catch { return null; } })();
+    if (lengthSelect) {
+      if (savedLen === 'long' || savedLen === 'short') lengthSelect.value = savedLen;
+      lengthSelect.onchange = async () => {
+        try { localStorage.setItem('avatarv2_reply_length', lengthSelect.value); } catch {}
+        if (nanoSession) {
+          try { nanoSession.destroy?.(); } catch {}
+          nanoSession = null;
+          await initGeminiNano();
+        }
       };
     }
 

@@ -339,9 +339,13 @@
   <!-- Optional Tiny Voice / Telemetry Popover -->
   <div id="voicePopover" class="voice-popover">
     <div class="row">
-      <strong style="font-size:12px;">Paradee-8M Voice (In-Browser)</strong>
+      <strong style="font-size:12px;">Avatar &amp; Voice (In-Browser)</strong>
       <span id="metaLatency" style="font-size:10.5px; color:var(--muted);">—</span>
     </div>
+    <select id="avatarSelect">
+      <option value="christine">Christine (Photoreal 9:16)</option>
+      <option value="reya">Reya (Glossy Illustrated 9:16)</option>
+    </select>
     <select id="voiceSelect"><option>Loading Paradee-8M…</option></select>
     <div class="row" style="gap:8px;">
       <span style="font-size:11px; color:var(--muted); white-space:nowrap;">Speed <strong id="speedVal" style="color:var(--text);">0.85×</strong></span>
@@ -400,6 +404,7 @@ const bootVeil = $('bootVeil');
 const bootSub = $('bootSub');
 const voiceToggleBtn = $('voiceToggleBtn');
 const voicePopover = $('voicePopover');
+const avatarSelect = $('avatarSelect');
 const voiceSelect = $('voiceSelect');
 const speedRange = $('speedRange');
 const speedVal = $('speedVal');
@@ -439,6 +444,26 @@ let oralLower = null;      // Float32Array [80 * 80 * 3] RGB 0..255
 let oralLowerA = null;     // Float32Array [80 * 80] 0..1
 let oralUpperOccl = null;  // Float32Array [80 * 80] 0..1
 let pasteOval = null;      // Float32Array [256 * 256] 0..1
+let glossPlate = null;     // Float32Array [256 * 256] 0..1 (optional specular gloss for Reya)
+
+const AVATARS = {
+  christine: {
+    name: 'Christine',
+    bundleDir: './models/bundle',
+    metaFile: 'christine_meta.json',
+    mouthModel: './models/christine_mouth_256_fp16w.tflite?v=2',
+  },
+  reya: {
+    name: 'Reya',
+    bundleDir: './models/reya_bundle',
+    metaFile: 'reya_meta.json',
+    mouthModel: './models/reya_mouth_256_fp16w.tflite?v=1',
+  },
+};
+const urlAvatar = new URLSearchParams(window.location.search).get('avatar');
+let activeAvatarId = (urlAvatar && AVATARS[urlAvatar])
+  ? urlAvatar
+  : ((() => { try { const s = localStorage.getItem('avatarv2_active_avatar'); return (s && AVATARS[s]) ? s : 'christine'; } catch { return 'christine'; } })());
 
 const videos = [$('vid0'), $('vid1'), $('vid2')];
 let activeClipIdx = 0;
@@ -1484,8 +1509,20 @@ async function boot() {
   try {
     if (!await isWebGPUSupported()) throw new Error('WebGPU not supported in this browser.');
 
-    bootSub.textContent = 'Loading 9:16 Wan 2.2 loops & oral plates (5.3 MB)…';
-    meta = await (await fetch('./models/bundle/christine_meta.json')).json();
+    const av = AVATARS[activeAvatarId] || AVATARS.christine;
+    if (avatarSelect) {
+      avatarSelect.value = activeAvatarId;
+      avatarSelect.onchange = () => {
+        try { localStorage.setItem('avatarv2_active_avatar', avatarSelect.value); } catch {}
+        const u = new URL(window.location.href);
+        u.searchParams.set('avatar', avatarSelect.value);
+        window.location.href = u.toString();
+      };
+    }
+    msgInput.placeholder = `Message ${av.name}…`;
+
+    bootSub.textContent = `Loading ${av.name} 9:16 Wan 2.2 loops & oral plates…`;
+    meta = await (await fetch(`${av.bundleDir}/${av.metaFile}`)).json();
 
     // Load 3 seamless H.264 loops in parallel + attach exact hardware mediaTime tracker (zero mouth wiggle!)
     await Promise.all(meta.clips.map((c, idx) => new Promise((resolve) => {
@@ -1497,7 +1534,7 @@ async function boot() {
         };
         v.requestVideoFrameCallback(trackFrame);
       }
-      v.src = `./models/bundle/${c.file}`;
+      v.src = `${av.bundleDir}/${c.file}`;
       v.addEventListener('loadeddata', () => { v.play().catch(() => {}); resolve(); }, { once: true });
       v.addEventListener('error', () => resolve(), { once: true });
       v.load();
@@ -1505,19 +1542,22 @@ async function boot() {
 
     [melFilters, oralUpper, oralLower, oralLowerA, oralUpperOccl, pasteOval] = await Promise.all([
       fetchF32('./models/bundle/whisper_mel_filters_80x201.bin'),
-      fetchF32('./models/bundle/oral_upper_80x80_rgb.bin'),
-      fetchF32('./models/bundle/oral_lower_80x80_rgb.bin'),
-      fetchF32('./models/bundle/oral_lower_80x80_a.bin'),
-      fetchF32('./models/bundle/oral_upper_occl_80x80.bin'),
-      fetchF32('./models/bundle/paste_oval_256x256.bin'),
+      fetchF32(`${av.bundleDir}/oral_upper_80x80_rgb.bin`),
+      fetchF32(`${av.bundleDir}/oral_lower_80x80_rgb.bin`),
+      fetchF32(`${av.bundleDir}/oral_lower_80x80_a.bin`),
+      fetchF32(`${av.bundleDir}/oral_upper_occl_80x80.bin`),
+      fetchF32(`${av.bundleDir}/paste_oval_256x256.bin`),
     ]);
+    if (meta.lip_style === 'glossy_illustrated') {
+      glossPlate = await fetchF32(`${av.bundleDir}/gloss_plate_256x256.bin`).catch(() => null);
+    }
 
-    bootSub.textContent = 'Compiling LiteRT WebGPU (24.6 MB) & Paradee-8M CPU TTS (8.5 MB)…';
+    bootSub.textContent = `Compiling ${av.name} LiteRT WebGPU & Paradee-8M CPU TTS…`;
     await loadLiteRt(new URL('./vendor/litert/wasm/', window.location.href).href, { jspi: true });
 
     const [wBytes, mBytes, paradeeInfo, nanoOk] = await Promise.all([
       fetch('./models/whisper_tiny_enc_fp16w.tflite?v=2').then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
-      fetch('./models/christine_mouth_256_fp16w.tflite?v=2').then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
+      fetch(av.mouthModel).then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
       initParadeeTts((msg) => { bootSub.textContent = msg; }),
       initGeminiNano(),
     ]);
